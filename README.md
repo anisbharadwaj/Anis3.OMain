@@ -22,6 +22,10 @@ prove, and an optional Windows local bridge for owner-approved desktop actions.
 - **Honest feature labels.** No MP4 rendering, no social publishing, no OS-cursor control, no biometric identity claims — see `docs/ACCEPTANCE_TABLE.md` for the full honest status of every requirement.
 
 
+## Study & Life HQ (upgrade 4)
+
+Optional mode 15 keeps you accountable: subjects, study sessions with streaks, homework + exam countdowns, habits, pomodoro, spaced revision, PC screen-time sampling via the local bridge (read-only), daily/weekly reports with a focus score, and **Guardian mode** — ANIS nudges you like a parent during study hours and holds its own fun features until your daily target is met. Quick power actions (lock/sleep/restart/shutdown) need exactly one confirmation tap; ANIS never executes a PC reset (it only opens Windows Recovery settings) and never mass-messages or auto-likes on your accounts. See `docs/ACCEPTANCE_TABLE.md` (upgrade 4 section).
+
 ## Connected ecosystem (upgrade 2)
 
 - **Social Media Command Center** (Social Hub mode): connect Instagram/Facebook/YouTube/WhatsApp through each platform's **official sign-in only** (ANIS never asks for passwords), unified notification filters, and a Unified Publishing Studio that prepares platform-specific titles/captions and requires **separate approval per destination** — a post is only "published" when the platform confirms it.
@@ -74,7 +78,7 @@ in URLs, never in this repository. Set `ANIS_ALLOWED_ORIGINS` and
 ```sh
 npm i
 npm run dev      # start the app
-npm test         # 10 test files, 81 tests
+npm test         # 11 test files, 108 tests
 npm run build    # production build
 ```
 
