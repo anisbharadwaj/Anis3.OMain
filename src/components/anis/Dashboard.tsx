@@ -11,9 +11,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  ANIS_APP_VERSION,
   DEFAULT_SETTINGS,
   INITIAL_GREETING,
   STORAGE_KEYS,
+  buildGreetingMessage,
   downloadJsonFile,
   extractTaskCommand,
   loadFromStorage,
@@ -167,6 +169,9 @@ export function Dashboard() {
   const toggleVoiceRef = useRef<() => void>(() => {});
 
   useEffect(() => {
+    // Visible proof of which build is running — the owner can check this in
+    // DevTools console when diagnosing a stale cache.
+    console.log(`ANIS 3.0 v${ANIS_APP_VERSION} — boot OK`);
     (async () => {
       // Cloud mirror takes precedence when present so memories follow the
       // owner across devices; otherwise local storage is the source of truth.
@@ -177,10 +182,22 @@ export function Dashboard() {
         setSettings(loadFromStorage<AnisSettings>(STORAGE_KEYS.settings, DEFAULT_SETTINGS));
       }
       const cloudMessages = await cloudLoad<ChatMessage[] | null>(STORAGE_KEYS.messages);
-      if (cloudMessages?.length) {
-        setMessages(cloudMessages);
-      } else {
-        setMessages(loadFromStorage<ChatMessage[]>(STORAGE_KEYS.messages, [INITIAL_GREETING]));
+      const storedMessages = cloudMessages?.length
+        ? cloudMessages
+        : loadFromStorage<ChatMessage[]>(STORAGE_KEYS.messages, [INITIAL_GREETING]);
+      // Fresh time-of-day greeting on every open: replaces the old greeting
+      // entry and speaks it aloud. Runs client-side only (no SSR mismatch).
+      const greeting = buildGreetingMessage();
+      setMessages([greeting, ...storedMessages.filter((m) => m.id !== INITIAL_GREETING.id)]);
+      try {
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(greeting.content);
+          utterance.rate = 1.02;
+          window.speechSynthesis.speak(utterance);
+        }
+      } catch {
+        // Speech is optional; the greeting still shows in chat.
       }
       setTasks(loadFromStorage<AnisTask[]>(STORAGE_KEYS.tasks, []));
       setNotes(loadFromStorage<AnisNote[]>(STORAGE_KEYS.notes, []));
