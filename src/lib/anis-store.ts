@@ -1,3 +1,5 @@
+import { morningBriefing } from "@/lib/anis/life";
+
 export type AnisMode =
   | "assistant"
   | "studio"
@@ -301,6 +303,29 @@ export const INITIAL_GREETING: ChatMessage = {
   content: "Hello, I'm ANIS. How can I assist you today?",
   createdAt: "2026-01-01T00:00:00.000Z",
 };
+
+export const ANIS_APP_VERSION = "3.0.4";
+
+// Time-of-day greeting, composed client-side after mount (never during SSR
+// render, so hydration never mismatches). Includes the day-plan briefing
+// from Study & Life HQ when it has data.
+export function buildGreetingMessage(now: Date = new Date()): ChatMessage {
+  const h = now.getHours();
+  const part =
+    h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 21 ? "Good evening" : "Working late";
+  let briefing = "";
+  try {
+    briefing = morningBriefing(now).replace(/^Good (morning|afternoon|evening)\.\s*/, "");
+  } catch {
+    briefing = "";
+  }
+  return {
+    id: "anis-greeting",
+    role: "assistant",
+    content: `${part}, Anis sir. ${briefing} How may I help you?`.replace(/\s+/g, " ").trim(),
+    createdAt: now.toISOString(),
+  };
+}
 
 export function makeId(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {

@@ -1,6 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Dashboard } from "@/components/anis/Dashboard";
+import { AppErrorBoundary } from "@/components/anis/AppErrorBoundary";
 
 export const Route = createFileRoute("/")({
-  component: Dashboard,
+  component: () => (
+    <AppErrorBoundary>
+      <Dashboard />
+    </AppErrorBoundary>
+  ),
 });

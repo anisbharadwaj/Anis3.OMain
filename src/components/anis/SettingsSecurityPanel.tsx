@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  ANIS_APP_VERSION,
   ANIS_LANGUAGES,
   VOICE_PROFILE_PRESETS,
   type AnisSettings,
@@ -172,6 +173,9 @@ export function SettingsSecurityPanel({
 
   return (
     <div className="flex min-h-0 flex-col gap-3">
+      <p className="text-right text-[10px] text-muted-foreground/60">
+        ANIS 3.0 · v{ANIS_APP_VERSION}
+      </p>
       {/* Tabs */}
       <div className="flex flex-wrap gap-1">
         {TABS.map((t) => (
