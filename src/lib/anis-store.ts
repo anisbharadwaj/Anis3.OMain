@@ -15,7 +15,8 @@ export type AnisMode =
   | "automation"
   | "travel"
   | "news"
-  | "study";
+  | "study"
+  | "toolbox";
 
 /** Optional modes 10–12 are hidden unless the owner enables them. */
 export const BASE_MODES: AnisMode[] = [
@@ -37,6 +38,7 @@ export const OPTIONAL_MODES: Array<{ id: AnisMode; label: string }> = [
   { id: "travel", label: "13. Travel & Navigation" },
   { id: "news", label: "14. Daily Briefing" },
   { id: "study", label: "15. Study & Life HQ" },
+  { id: "toolbox", label: "16. Toolbox" },
 ];
 
 export function modesFor(optionalEnabled: boolean): AnisMode[] {

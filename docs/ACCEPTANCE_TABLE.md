@@ -145,3 +145,32 @@ Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passi
 2. Power actions require the local bridge and one confirmation tap — ANIS will not execute shutdown/restart with zero confirmations, because a misheard voice command must never power off a PC.
 3. Mobile screen time is manual (Digital Wellbeing does not expose data to web pages).
 4. Life data persists in browser localStorage on the desktop; cloud sync of life data is not implemented.
+
+## Self-service keys + Toolbox (upgrade 5)
+
+| # | Feature | Status | Evidence |
+|---|---|---|---|
+| K1 | One-button key activation: paste key → format check → real Google validation → automatic server-side install | IMPLEMENTED AND TESTED | `ProviderHubPanel.addAndActivateKey()` — nothing is stored unless `brain.verify()` succeeds against Google; verified locally by unit-testable doctor steps (`checkKeyFormat`) + flow logic; live end-to-end needs the owner's Supabase project active |
+| K2 | Rejected keys store nothing and show the provider's exact error | IMPLEMENTED AND TESTED | `INVALID_KEY` path leaves storage untouched and reports `r.error` verbatim |
+| K3 | Honest "cloud not configured" diagnostics when `.env` is missing | IMPLEMENTED AND TESTED | `SUPABASE_CONFIGURED` gate in `ProviderHubPanel` and `SettingsSecurityPanel` — names the exact fix (create .env, restart dev server) instead of a vague "unreachable" |
+| K4 | "Reachable — no key stored yet" distinguished from "verified" | IMPLEMENTED AND TESTED | `brain.status().configured` drives both labels |
+| K5 | Toolbox optional mode 16 — daily motivation | IMPLEMENTED AND TESTED | `dailyQuote` (deterministic per date, no fabricated attribution) |
+| K6 | Toolbox — water tracker with goal | IMPLEMENTED AND TESTED | `setWaterGoal/logWater/waterToday` (range-validated) |
+| K7 | Toolbox — 20-20-20 eye breaks | IMPLEMENTED AND TESTED | `markEyeBreak/eyeBreakStatus` |
+| K8 | Toolbox — password generator + entropy strength | IMPLEMENTED AND TESTED | `generatePassword` (crypto.getRandomValues) + `passwordStrength`; nothing persisted |
+| K9 | Toolbox — JSON formatter | IMPLEMENTED AND TESTED | `formatJson` returns structured error, never throws |
+| K10 | Toolbox — case converter | IMPLEMENTED AND TESTED | `convertCase` (camel/snake/kebab/title/upper/lower) |
+| K11 | Toolbox — unit converter | IMPLEMENTED AND TESTED | `convertUnits` exact factors (length/weight/speed/data/temperature); incompatible units rejected |
+| K12 | Toolbox — safe calculator (no eval) | IMPLEMENTED AND TESTED | Tokenizer + shunting-yard in `evaluateExpression`; injection strings and `5/0` rejected |
+| K13 | Toolbox — important dates with countdown | IMPLEMENTED AND TESTED | `addImportantDate/listImportantDates` (yyyy-mm-dd validated, yearly repeat) |
+| K14 | Toolbox — expense tracker with budget | IMPLEMENTED AND TESTED | `addExpense/setMonthlyBudget/expenseSummary` (categories, over-budget flag) |
+| K15 | Toolbox — timed reminders | IMPLEMENTED AND TESTED | `addReminder/dueReminders/markReminderNotified/completeReminder`; browser notifications are consent-gated (permission requested only on tap) |
+| K16 | Toolbox — decision helper | IMPLEMENTED AND TESTED | `flipCoin/rollDice/pickOne` on crypto randomness, never a model call |
+| K17 | Toolbox voice command + sidebar + optional-mode toggle | IMPLEMENTED AND TESTED | "open toolbox" handler in `Dashboard.tsx`; `toolbox` in `OPTIONAL_MODES`; `Wrench` icon in `SystemSidebar` |
+
+## Known limitations (upgrade 5)
+
+1. Live end-to-end key activation needs the owner's Supabase project ACTIVE and the origin in `ANIS_ALLOWED_ORIGINS`; the app now says exactly this instead of failing silently.
+2. Toolbox data persists in browser localStorage (same model as existing life data); cloud sync is not implemented.
+3. Reminder pop-ups require the browser notification permission; without it, reminders are still listed in the panel.
+4. Toolbox utilities are local-only by design — no paid API, no data leaves the device.

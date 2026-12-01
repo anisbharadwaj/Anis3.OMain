@@ -60,6 +60,7 @@ import { PCManagementPanel } from "@/components/anis/panels/PCManagementPanel";
 import { TravelPanel } from "@/components/anis/panels/TravelPanel";
 import { NewsPanel } from "@/components/anis/panels/NewsPanel";
 import { LifeCenterPanel } from "@/components/anis/panels/LifeCenterPanel";
+import { ToolboxPanel } from "@/components/anis/panels/ToolboxPanel";
 import { CompanionPanel } from "@/components/anis/panels/CompanionPanel";
 import { HolographicHUD } from "@/components/anis/hud/HolographicHUD";
 import { cloudLoad, cloudSave } from "@/lib/cloud-sync";
@@ -339,6 +340,12 @@ export function Dashboard() {
       }
 
       // Study & Life HQ voice commands (local, deterministic — no model call).
+      if (/(open |show )?toolbox|open tools|open my tools/.test(lower)) {
+        setSettings((s) => ({ ...s, optionalModesEnabled: true }));
+        setMode("toolbox");
+        logAction("Toolbox opened by command");
+        return;
+      }
       if (/(open |show |activate )?(study|life) (mode|hq|center)|study mode on/.test(lower)) {
         setSettings((s) => ({ ...s, optionalModesEnabled: true }));
         setMode("study");
@@ -1051,6 +1058,8 @@ export function Dashboard() {
             {mode === "news" && <NewsPanel />}
 
             {mode === "study" && <LifeCenterPanel />}
+
+            {mode === "toolbox" && <ToolboxPanel />}
 
             {!dockVisible && mode !== "settings" && (
               <div className="hud-card flex min-h-[320px] flex-col p-3">
