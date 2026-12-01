@@ -48,6 +48,7 @@ import { SettingsSecurityPanel } from "@/components/anis/SettingsSecurityPanel";
 import { CommandPaletteDialog } from "@/components/anis/CommandPaletteDialog";
 import { IntroSequence } from "@/components/anis/IntroSequence";
 import { EyeLockGate } from "@/components/anis/EyeLockGate";
+import { cloudLoad, cloudSave } from "@/lib/cloud-sync";
 
 export const MODE_ORDER: AnisMode[] = [
   "assistant",
@@ -131,22 +132,38 @@ export function Dashboard() {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   useEffect(() => {
-    setMessages(loadFromStorage<ChatMessage[]>(STORAGE_KEYS.messages, [INITIAL_GREETING]));
-    setTasks(loadFromStorage<AnisTask[]>(STORAGE_KEYS.tasks, []));
-    setNotes(loadFromStorage<AnisNote[]>(STORAGE_KEYS.notes, []));
-    setActivity(loadFromStorage<ActivityEntry[]>(STORAGE_KEYS.activity, []));
-    setScenes(loadFromStorage<VideoScene[]>(STORAGE_KEYS.scenes, []));
-    setApprovals(loadFromStorage<ApprovalItem[]>(STORAGE_KEYS.approvals, []));
-    setSocialDrafts(loadFromStorage<SocialDraft[]>(STORAGE_KEYS.social, []));
-    setHabits(loadFromStorage<HabitItem[]>(STORAGE_KEYS.habits, []));
-    setSettings(loadFromStorage<AnisSettings>(STORAGE_KEYS.settings, DEFAULT_SETTINGS));
-    setChatWidthIdx(loadFromStorage<number>(CHAT_WIDTH_KEY, 0));
-    setHydrated(true);
+    (async () => {
+      // Cloud mirror takes precedence when present so memories follow the
+      // owner across devices; otherwise local storage is the source of truth.
+      const cloudSettings = await cloudLoad<AnisSettings | null>(STORAGE_KEYS.settings);
+      if (cloudSettings) {
+        setSettings({ ...DEFAULT_SETTINGS, ...cloudSettings });
+      } else {
+        setSettings(loadFromStorage<AnisSettings>(STORAGE_KEYS.settings, DEFAULT_SETTINGS));
+      }
+      const cloudMessages = await cloudLoad<ChatMessage[] | null>(STORAGE_KEYS.messages);
+      if (cloudMessages?.length) {
+        setMessages(cloudMessages);
+      } else {
+        setMessages(loadFromStorage<ChatMessage[]>(STORAGE_KEYS.messages, [INITIAL_GREETING]));
+      }
+      setTasks(loadFromStorage<AnisTask[]>(STORAGE_KEYS.tasks, []));
+      setNotes(loadFromStorage<AnisNote[]>(STORAGE_KEYS.notes, []));
+      setActivity(loadFromStorage<ActivityEntry[]>(STORAGE_KEYS.activity, []));
+      setScenes(loadFromStorage<VideoScene[]>(STORAGE_KEYS.scenes, []));
+      setApprovals(loadFromStorage<ApprovalItem[]>(STORAGE_KEYS.approvals, []));
+      setSocialDrafts(loadFromStorage<SocialDraft[]>(STORAGE_KEYS.social, []));
+      setHabits(loadFromStorage<HabitItem[]>(STORAGE_KEYS.habits, []));
+      setChatWidthIdx(loadFromStorage<number>(CHAT_WIDTH_KEY, 0));
+      setHydrated(true);
+    })();
   }, []);
 
   const persist = useCallback(
     <K extends keyof typeof STORAGE_KEYS>(key: K, value: unknown) => {
-      if (hydrated) saveToStorage(STORAGE_KEYS[key], value);
+      if (!hydrated) return;
+      saveToStorage(STORAGE_KEYS[key], value);
+      void cloudSave(STORAGE_KEYS[key], value);
     },
     [hydrated],
   );
