@@ -503,14 +503,6 @@ export function Dashboard() {
   };
 
   // Opening Settings (mode or dialog) requires the eye-lock when enabled.
-  const requestSettings = useCallback(() => {
-    if (settings.eyeLockEnabled && !settingsUnlocked) {
-      setEyeLockOpen(true);
-      return;
-    }
-    setSettingsOpen(true);
-  }, [settings.eyeLockEnabled, settingsUnlocked]);
-
   const openSettingsMode = useCallback(() => {
     if (settings.eyeLockEnabled && !settingsUnlocked) {
       setEyeLockOpen(true);
@@ -669,6 +661,10 @@ export function Dashboard() {
           telemetry={telemetry}
           mode={mode}
           onSelectMode={(next) => {
+            if (next === "settings") {
+              openSettingsMode();
+              return;
+            }
             setMode(next);
             logAction(`Switched mode to ${next.toUpperCase()}`);
           }}
@@ -882,6 +878,10 @@ export function Dashboard() {
         open={commandOpen}
         onOpenChange={setCommandOpen}
         onSelectMode={(next) => {
+          if (next === "settings") {
+            openSettingsMode();
+            return;
+          }
           setMode(next);
           logAction(`Switched mode to ${next.toUpperCase()}`);
         }}
