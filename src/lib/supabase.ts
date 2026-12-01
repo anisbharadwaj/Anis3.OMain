@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from "@supabase/supabase-js";
 
 const url = import.meta.env.VITE_SUPABASE_URL as string;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
@@ -12,29 +12,40 @@ export interface GeminiStatus {
   models: string[];
 }
 
-async function callBrain<T>(body: Record<string, unknown>): Promise<T> {
+async function callBrain<T>(body: Record<string, unknown>, ownerToken?: string): Promise<T> {
   const res = await fetch(GEMINI_FN, {
-    method: 'POST',
+    method: "POST",
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       Authorization: `Bearer ${anonKey}`,
       apikey: anonKey,
+      ...(ownerToken ? { "x-anis-owner-token": ownerToken } : {}),
     },
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({ error: `Request failed (${res.status})` }));
-  if (!res.ok) throw new Error((data as { error?: string }).error ?? `Request failed (${res.status})`);
+  if (!res.ok)
+    throw new Error((data as { error?: string }).error ?? `Request failed (${res.status})`);
   return data as T;
 }
 
 export const brain = {
-  status: () => callBrain<GeminiStatus>({ op: 'status' }),
-  verify: (key: string) => callBrain<{ ok: boolean; models?: string[]; error?: string }>({ op: 'verify', key }),
-  setKey: (key: string) => callBrain<{ ok: boolean; models?: string[]; error?: string }>({ op: 'setkey', key }),
-  removeKey: () => callBrain<{ ok: boolean }>({ op: 'removekey' }),
+  status: () => callBrain<GeminiStatus>({ op: "status" }),
+  verify: (key: string, ownerToken?: string) =>
+    callBrain<{ ok: boolean; models?: string[]; error?: string }>(
+      { op: "verify", key },
+      ownerToken,
+    ),
+  setKey: (key: string, ownerToken?: string) =>
+    callBrain<{ ok: boolean; models?: string[]; error?: string }>(
+      { op: "setkey", key },
+      ownerToken,
+    ),
+  removeKey: (ownerToken?: string) => callBrain<{ ok: boolean }>({ op: "removekey" }, ownerToken),
   chat: (opts: { model: string; system: string; messages: { role: string; content: string }[] }) =>
     callBrain<{ text: string; input_tokens: number | null; output_tokens: number | null }>({
-      op: 'chat', ...opts,
+      op: "chat",
+      ...opts,
     }),
 };
 
@@ -48,16 +59,16 @@ export interface StreamResult {
 export async function streamChat(
   opts: { model: string; system: string; messages: { role: string; content: string }[] },
   onChunk: (t: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
 ): Promise<StreamResult> {
   const res = await fetch(GEMINI_FN, {
-    method: 'POST',
+    method: "POST",
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       Authorization: `Bearer ${anonKey}`,
       apikey: anonKey,
     },
-    body: JSON.stringify({ op: 'chat_stream', ...opts }),
+    body: JSON.stringify({ op: "chat_stream", ...opts }),
     signal,
   });
   if (!res.ok) {
@@ -66,7 +77,7 @@ export async function streamChat(
   }
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
-  let text = '';
+  let text = "";
   let input_tokens: number | null = null;
   let output_tokens: number | null = null;
   for (;;) {
@@ -75,7 +86,7 @@ export async function streamChat(
     const chunk = decoder.decode(value, { stream: true });
     let rest = chunk;
     // usage metadata arrives as a \u0000META{...} marker
-    const metaIdx = rest.indexOf('\u0000META');
+    const metaIdx = rest.indexOf("\u0000META");
     if (metaIdx >= 0) {
       const metaStr = rest.slice(metaIdx + 5);
       rest = rest.slice(0, metaIdx);
@@ -83,7 +94,9 @@ export async function streamChat(
         const meta = JSON.parse(metaStr);
         input_tokens = meta.promptTokenCount ?? input_tokens;
         output_tokens = meta.candidatesTokenCount ?? output_tokens;
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }
     if (rest) {
       text += rest;

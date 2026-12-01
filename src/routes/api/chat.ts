@@ -1,13 +1,39 @@
+// ANIS 3.0 — Unified chat route. This is the ONLY chat entry point.
+// It routes through the ProviderRouter: local Ollama first (owner's existing
+// install at 127.0.0.1:11434), then Gemini via the owner's server-held key
+// (gemini-brain Edge Function), then the Lovable gateway as a clearly
+// labelled optional fallback. The provider actually used is announced in the
+// stream's [PROVIDER] meta event so the UI can display the truth.
+
 import { createFileRoute } from "@tanstack/react-router";
 import { GatewayError, streamChatCompletion } from "@lovable.dev/ai-gateway";
 import { z } from "zod";
+import {
+  GeminiBrainAdapter,
+  LovableGatewayAdapter,
+  OllamaAdapter,
+  ProviderRouter,
+  type RouterConfig,
+} from "@/lib/anis/providers";
 
 const chatInputSchema = z.object({
   mode: z
-    .enum(["assistant", "studio", "video", "pc", "research", "dev", "productivity", "social", "settings"])
+    .enum([
+      "assistant",
+      "studio",
+      "video",
+      "pc",
+      "research",
+      "dev",
+      "productivity",
+      "social",
+      "settings",
+    ])
     .default("assistant"),
   agentName: z.string().max(64).optional(),
   language: z.string().max(24).optional(),
+  provider: z.enum(["auto", "ollama", "gemini", "lovable-gateway"]).default("auto"),
+  model: z.string().max(120).optional(),
   messages: z
     .array(
       z.object({
@@ -21,24 +47,76 @@ const chatInputSchema = z.object({
 
 const SYSTEM_PROMPTS: Record<z.infer<typeof chatInputSchema>["mode"], string> = {
   assistant:
-    "You are ANIS 3.0, a crisp, futuristic personal AI assistant (Hologram Module · Gemini Brain). Answer clearly, concisely, and practically. If the user asks to add a task, acknowledge it briefly. Keep spoken-friendly formatting.",
+    "You are ANIS 3.0, a crisp, futuristic personal AI assistant. Answer clearly, concisely, and practically. If the user asks to add a task, acknowledge it briefly. Keep spoken-friendly formatting.",
   studio:
     "You are ANIS 3.0 AI Studio. Craft original creative briefs, visual concepts, music/MIDI chord progressions, and narration copy in clean Markdown.",
   video:
-    "You are ANIS 3.0 Video Studio (VideoProducer Agent). Structure responses into timed scenes with Hook, Narration, Visual Cues, and Subtitle lines ready for storyboard timelines.",
-  pc:
-    "You are ANIS 3.0 PC Control & Gestures assistant. Explain safe gesture mappings, shortcuts, and owner-approved workflows. Never claim to execute OS-level changes from the browser.",
+    "You are ANIS 3.0 Video Studio. Structure responses into timed scenes with Hook, Narration, Visual Cues, and Subtitle lines ready for storyboard timelines. Never claim a storyboard is a rendered video.",
+  pc: "You are ANIS 3.0 PC Control & Gestures assistant. Explain safe gesture mappings, shortcuts, and owner-approved workflows. Never claim to execute OS-level changes from the browser.",
   research:
     "You are ANIS 3.0 Research, Learning & Professor Mode. Teach interactively step-by-step with clear analogies, formulas, GIS/science rigor, flashcards, or quizzes. Be honest when live web facts cannot be verified.",
-  dev:
-    "You are ANIS 3.0 Developer Lab (SelfCodeDev & DataAnalyst). Provide concise debugging steps, clean code diffs, test cases, and honest capability diagnostics.",
+  dev: "You are ANIS 3.0 Developer Lab. Provide concise debugging steps, clean code diffs, test cases, and honest capability diagnostics.",
   productivity:
-    "You are ANIS 3.0 Productivity & Task Center (ANISOrchestrator & SchedulerWorkflow). Break goals into actionable tasks, realistic milestones, and focused routines.",
+    "You are ANIS 3.0 Productivity & Task Center. Break goals into actionable tasks, realistic milestones, and focused routines.",
   social:
-    "You are ANIS 3.0 Social & Communication Hub (CommsAssistant). Draft authentic captions, titles, thumbnails, and single human-reviewed comment replies. Never suggest spam, bulk likes, or automated engagement.",
+    "You are ANIS 3.0 Social & Communication Hub. Draft authentic captions, titles, thumbnails, and single human-reviewed comment replies. Never suggest spam, bulk likes, or automated engagement.",
   settings:
-    "You are ANIS 3.0 Settings, Security & System Center (QASecurityAuditor). Guide the owner on permission tiers (OBSERVE/ASSIST/EXECUTE), approvals, voice/face configuration, and privacy safety.",
+    "You are ANIS 3.0 Settings, Security & System Center. Guide the owner on permission tiers (OBSERVE/ASSIST/EXECUTE), approvals, voice/face configuration, and privacy safety.",
 };
+
+function buildRouter(config: {
+  provider: "auto" | "ollama" | "gemini" | "lovable-gateway";
+  model?: string;
+}): ProviderRouter {
+  const ollama = new OllamaAdapter(process.env.ANIS_OLLAMA_URL ?? "http://127.0.0.1:11434");
+
+  const gemini = new GeminiBrainAdapter(async (body) => {
+    const fnUrl = process.env.ANIS_GEMINI_BRAIN_URL;
+    if (!fnUrl)
+      return { ok: false, error: "gemini-brain URL not configured on this server.", status: 503 };
+    const res = await fetch(fnUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(90_000),
+    }).catch((err: unknown) => {
+      throw new Error(err instanceof Error ? err.message : "gemini-brain unreachable");
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      configured?: boolean;
+      models?: string[];
+      text?: string;
+    };
+    if (!res.ok)
+      return { ok: false, error: data.error ?? `gemini-brain ${res.status}`, status: res.status };
+    return { ok: true, configured: data.configured, models: data.models, text: data.text };
+  });
+
+  const gateway = new LovableGatewayAdapter(
+    (input, opts) => streamChatCompletion(input as never, opts) as never,
+  );
+
+  let priority: RouterConfig["priority"];
+  let enabled: RouterConfig["enabledProviders"];
+  if (config.provider === "auto") {
+    priority = ["ollama", "gemini", "lovable-gateway"];
+    enabled = ["ollama", "gemini", "lovable-gateway"];
+  } else {
+    priority = [config.provider];
+    enabled = [config.provider];
+  }
+
+  return new ProviderRouter([ollama, gemini, gateway], {
+    priority,
+    enabledProviders: enabled,
+    localModel: config.model ?? "qwen3:4b",
+  });
+}
+
+function encoder() {
+  return new TextEncoder();
+}
 
 export const Route = createFileRoute("/api/chat")({
   server: {
@@ -55,47 +133,53 @@ export const Route = createFileRoute("/api/chat")({
           });
         }
 
-        try {
-          const agentPrefix = parsed.agentName ? ` Active specialized agent: ${parsed.agentName}.` : "";
-          const langPrefix =
-            parsed.language && parsed.language !== "en-US"
-              ? ` Respond in the user's selected language locale (${parsed.language}) when appropriate.`
-              : "";
-          const stream = await streamChatCompletion(
-            {
-              model: "google/gemini-3.8-flash",
-              messages: [
-                { role: "system", content: `${SYSTEM_PROMPTS[parsed.mode]}${agentPrefix}${langPrefix}` },
-                ...parsed.messages,
-              ],
-            },
-            { signal: request.signal },
-          );
+        const agentPrefix = parsed.agentName
+          ? ` Active specialized agent: ${parsed.agentName}.`
+          : "";
+        const langPrefix =
+          parsed.language && parsed.language !== "en-US"
+            ? ` Respond in the user's selected language locale (${parsed.language}) when appropriate.`
+            : "";
+        const system = `${SYSTEM_PROMPTS[parsed.mode]}${agentPrefix}${langPrefix}`;
 
-          const encoder = new TextEncoder();
+        const router = buildRouter({ provider: parsed.provider, model: parsed.model });
+
+        try {
+          const result = await router.chat({
+            system,
+            messages: parsed.messages,
+            model: parsed.model,
+            signal: request.signal,
+          });
+
+          const enc = encoder();
           const readable = new ReadableStream({
             async start(controller) {
-              try {
-                for await (const event of stream) {
-                  const delta = event.choices?.[0]?.delta?.content;
-                  if (typeof delta === "string" && delta.length > 0) {
-                    controller.enqueue(
-                      encoder.encode(`data: ${JSON.stringify({ delta })}\n\n`),
-                    );
-                  }
+              controller.enqueue(
+                enc.encode(
+                  `data: ${JSON.stringify({
+                    provider: result.provider,
+                    model: result.model,
+                    fellBack: result.fellBack,
+                    attempts: result.attempts,
+                  })}\n\n`,
+                ),
+              );
+              // Stream the completed text in word chunks so the UI keeps its
+              // streaming behaviour regardless of the provider's own support.
+              const words = result.text.split(/(\s+)/);
+              let buffer = "";
+              for (const w of words) {
+                buffer += w;
+                if (buffer.length >= 24) {
+                  controller.enqueue(enc.encode(`data: ${JSON.stringify({ delta: buffer })}\n\n`));
+                  buffer = "";
                 }
-                controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-                controller.close();
-              } catch (err) {
-                const msg =
-                  err instanceof GatewayError
-                    ? err.message
-                    : "Connection to Gemini Brain interrupted.";
-                controller.enqueue(
-                  encoder.encode(`data: ${JSON.stringify({ error: msg })}\n\n`),
-                );
-                controller.close();
               }
+              if (buffer)
+                controller.enqueue(enc.encode(`data: ${JSON.stringify({ delta: buffer })}\n\n`));
+              controller.enqueue(enc.encode("data: [DONE]\n\n"));
+              controller.close();
             },
           });
 
@@ -103,14 +187,17 @@ export const Route = createFileRoute("/api/chat")({
             headers: {
               "Content-Type": "text/event-stream; charset=utf-8",
               "Cache-Control": "no-store",
+              "X-ANIS-Provider": result.provider,
             },
           });
         } catch (err) {
-          const status = err instanceof GatewayError && err.httpStatus ? err.httpStatus : 502;
           const message =
             err instanceof GatewayError
               ? err.message
-              : "Unable to reach Gemini Brain right now.";
+              : err instanceof Error
+                ? err.message
+                : "Unable to reach any configured AI provider right now.";
+          const status = err instanceof GatewayError && err.httpStatus ? err.httpStatus : 502;
           return new Response(JSON.stringify({ error: message }), {
             status,
             headers: { "Content-Type": "application/json" },

@@ -22,6 +22,7 @@ import {
   type VoiceProfile,
 } from "@/lib/anis-store";
 import { CommandHierarchyPanel } from "@/components/anis/CommandHierarchyPanel";
+import { ProviderHubPanel } from "@/components/anis/panels/ProviderHubPanel";
 
 interface SettingsSecurityPanelProps {
   settings: AnisSettings;
@@ -35,14 +36,16 @@ interface SettingsSecurityPanelProps {
 const TIERS: PermissionTier[] = ["OBSERVE", "ASSIST", "EXECUTE"];
 const DENSITIES: LayoutDensity[] = ["compact", "normal", "expanded"];
 
-type Tab = "command" | "voice" | "appearance" | "security" | "diagnostics";
+type Tab = "command" | "voice" | "appearance" | "security" | "providers" | "diagnostics" | "hud";
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "command", label: "Command" },
   { id: "voice", label: "Voice & Languages" },
   { id: "appearance", label: "Appearance" },
   { id: "security", label: "Security" },
+  { id: "providers", label: "Providers & API Doctor" },
   { id: "diagnostics", label: "Diagnostics" },
+  { id: "hud", label: "Holographic HUD" },
 ];
 
 export function SettingsSecurityPanel({
@@ -54,7 +57,9 @@ export function SettingsSecurityPanel({
   onOpenEyeLockSetup,
 }: SettingsSecurityPanelProps) {
   const [tab, setTab] = useState<Tab>("command");
-  const [diagnostics, setDiagnostics] = useState<Array<{ label: string; ok: boolean; note: string }>>([]);
+  const [diagnostics, setDiagnostics] = useState<
+    Array<{ label: string; ok: boolean; note: string }>
+  >([]);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
 
   useEffect(() => {
@@ -71,11 +76,21 @@ export function SettingsSecurityPanel({
         return false;
       }
     })();
+    // The Gemini indicator is filled by a real brain.status() probe below —
+    // never hard-coded to "ok".
     setDiagnostics([
-      { label: "Gemini Brain API", ok: true, note: "Connected via server stream" },
-      { label: "Voice Input (STT)", ok: hasRec, note: hasRec ? "Browser supported" : "Use Chrome/Edge for mic" },
+      { label: "Gemini Brain API", ok: false, note: "Checking live connection…" },
+      {
+        label: "Voice Input (STT)",
+        ok: hasRec,
+        note: hasRec ? "Browser supported" : "Use Chrome/Edge for mic",
+      },
       { label: "Voice Output (TTS)", ok: hasSpeech, note: hasSpeech ? "Available" : "Unavailable" },
-      { label: "Camera / Gestures", ok: hasCam, note: hasCam ? "Ready (consent-gated)" : "No mediaDevices API" },
+      {
+        label: "Camera / Gestures",
+        ok: hasCam,
+        note: hasCam ? "Ready (consent-gated)" : "No mediaDevices API",
+      },
       { label: "Local Memory Store", ok: hasStorage, note: hasStorage ? "OK" : "Blocked" },
     ]);
   }, []);
@@ -85,6 +100,49 @@ export function SettingsSecurityPanel({
     const load = () => setVoices(window.speechSynthesis.getVoices());
     load();
     window.speechSynthesis.onvoiceschanged = load;
+  }, []);
+
+  // Live provider diagnostics — replaces the old hard-coded ok:true label.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { brain } = await import("@/lib/supabase");
+        const s = await brain.status();
+        if (!cancelled) {
+          setDiagnostics((prev) =>
+            prev.map((d) =>
+              d.label === "Gemini Brain API"
+                ? {
+                    label: d.label,
+                    ok: s.configured,
+                    note: s.configured
+                      ? `Verified server-side — ${s.models.length} models`
+                      : "No working key stored",
+                  }
+                : d,
+            ),
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setDiagnostics((prev) =>
+            prev.map((d) =>
+              d.label === "Gemini Brain API"
+                ? {
+                    label: d.label,
+                    ok: false,
+                    note: "Unreachable — check connection/Supabase config",
+                  }
+                : d,
+            ),
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const pendingCount = approvals.filter((a) => a.status === "pending").length;
@@ -134,6 +192,8 @@ export function SettingsSecurityPanel({
 
       {tab === "command" && <CommandHierarchyPanel />}
 
+      {tab === "providers" && <ProviderHubPanel />}
+
       {tab === "voice" && (
         <section className="hud-card flex flex-col gap-3 p-3.5 text-xs">
           <div className="flex items-center gap-1.5">
@@ -172,7 +232,9 @@ export function SettingsSecurityPanel({
           </div>
 
           <div>
-            <div className="hud-label mb-1">SPEECH LANGUAGES (tap to set greeting & reply language)</div>
+            <div className="hud-label mb-1">
+              SPEECH LANGUAGES (tap to set greeting & reply language)
+            </div>
             <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
               {ANIS_LANGUAGES.map((l) => (
                 <button
@@ -225,7 +287,9 @@ export function SettingsSecurityPanel({
                 max="1.6"
                 step="0.05"
                 value={settings.speechRate}
-                onChange={(e) => onChangeSettings({ ...settings, speechRate: Number(e.target.value) })}
+                onChange={(e) =>
+                  onChangeSettings({ ...settings, speechRate: Number(e.target.value) })
+                }
                 className="mt-1 w-full accent-primary"
               />
             </label>
@@ -237,7 +301,9 @@ export function SettingsSecurityPanel({
                 max="1.8"
                 step="0.05"
                 value={settings.speechPitch}
-                onChange={(e) => onChangeSettings({ ...settings, speechPitch: Number(e.target.value) })}
+                onChange={(e) =>
+                  onChangeSettings({ ...settings, speechPitch: Number(e.target.value) })
+                }
                 className="mt-1 w-full accent-primary"
               />
             </label>
@@ -282,7 +348,9 @@ export function SettingsSecurityPanel({
           <div className="grid grid-cols-2 gap-2">
             <select
               value={settings.density}
-              onChange={(e) => onChangeSettings({ ...settings, density: e.target.value as LayoutDensity })}
+              onChange={(e) =>
+                onChangeSettings({ ...settings, density: e.target.value as LayoutDensity })
+              }
               aria-label="Layout density"
               className="h-8 rounded-md border border-input bg-secondary/50 px-2 text-xs text-foreground capitalize"
             >
@@ -294,7 +362,12 @@ export function SettingsSecurityPanel({
             </select>
             <select
               value={settings.faceStyle}
-              onChange={(e) => onChangeSettings({ ...settings, faceStyle: e.target.value as AnisSettings["faceStyle"] })}
+              onChange={(e) =>
+                onChangeSettings({
+                  ...settings,
+                  faceStyle: e.target.value as AnisSettings["faceStyle"],
+                })
+              }
               aria-label="HUD face style"
               className="h-8 rounded-md border border-input bg-secondary/50 px-2 text-xs text-foreground capitalize"
             >
@@ -379,13 +452,19 @@ export function SettingsSecurityPanel({
                 </p>
               ) : (
                 approvals.map((item) => (
-                  <div key={item.id} className="rounded border border-border/70 bg-secondary/30 p-2 text-xs">
+                  <div
+                    key={item.id}
+                    className="rounded border border-border/70 bg-secondary/30 p-2 text-xs"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-medium text-foreground">{item.title}</span>
-                      <span className="font-mono text-[9px] uppercase text-primary">{item.status}</span>
+                      <span className="font-mono text-[9px] uppercase text-primary">
+                        {item.status}
+                      </span>
                     </div>
                     <p className="mt-0.5 text-[10px] text-muted-foreground">
-                      {item.target} · Risk: {item.risk} · {item.reversible ? "Reversible" : "Confirm carefully"}
+                      {item.target} · Risk: {item.risk} ·{" "}
+                      {item.reversible ? "Reversible" : "Confirm carefully"}
                     </p>
                     {item.status === "pending" && (
                       <div className="mt-1.5 flex gap-1.5">
@@ -438,12 +517,121 @@ export function SettingsSecurityPanel({
               Run eye-lock check now
             </button>
             <p className="text-[10px] leading-relaxed text-muted-foreground">
-              The eye-lock uses the camera to confirm your eyes are present and looking at the screen before opening
-              Settings. A local recovery PIN (stored only on this device) is the fallback — ANIS never stores camera
-              images or face data.
+              The eye-lock uses the camera to confirm your eyes are present and looking at the
+              screen before opening Settings. A local recovery PIN (stored only on this device) is
+              the fallback — ANIS never stores camera images or face data.
             </p>
           </section>
+
+          <section className="hud-card flex flex-col gap-2 p-3.5">
+            <span className="hud-label">WAKE & WORKFORCE CONTROLS</span>
+            <label className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5">
+              <span className="text-[11px]">
+                Two-clap wake (double-clap toggles voice listening)
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.doubleClapWake}
+                onChange={(e) =>
+                  onChangeSettings({ ...settings, doubleClapWake: e.target.checked })
+                }
+                className="h-3.5 w-3.5 accent-primary"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5">
+              <span className="text-[11px]">
+                Optional modes 10–14 (Agent HQ · Vault · Automation · Travel · Daily Briefing)
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.optionalModes}
+                onChange={(e) => onChangeSettings({ ...settings, optionalModes: e.target.checked })}
+                className="h-3.5 w-3.5 accent-primary"
+              />
+            </label>
+          </section>
         </>
+      )}
+
+      {tab === "hud" && (
+        <section className="hud-card flex flex-col gap-2 p-3.5">
+          <span className="hud-label">HOLOGRAPHIC HUD (ORIGINAL DESIGN)</span>
+          <label className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5">
+            <span className="text-[11px]">Show holographic side panel</span>
+            <input
+              type="checkbox"
+              checked={settings.holographicHud}
+              onChange={(e) => onChangeSettings({ ...settings, holographicHud: e.target.checked })}
+              className="h-3.5 w-3.5 accent-primary"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5 text-[11px]">
+            Quality tier (protects chat performance)
+            <select
+              value={settings.hudQuality}
+              onChange={(e) =>
+                onChangeSettings({
+                  ...settings,
+                  hudQuality: e.target.value as AnisSettings["hudQuality"],
+                })
+              }
+              className="rounded bg-black/40 px-2 py-0.5 text-[11px]"
+            >
+              <option value="low">Low</option>
+              <option value="balanced">Balanced</option>
+              <option value="high">High</option>
+              <option value="cinematic">Cinematic</option>
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <label className="flex items-center justify-between gap-2">
+              Face color
+              <input
+                type="color"
+                value={settings.hudFaceColor}
+                onChange={(e) => onChangeSettings({ ...settings, hudFaceColor: e.target.value })}
+                className="h-6 w-10"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Eye/waveform color
+              <input
+                type="color"
+                value={settings.hudEyeColor}
+                onChange={(e) => onChangeSettings({ ...settings, hudEyeColor: e.target.value })}
+                className="h-6 w-10"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Glow
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.hudGlow}
+                onChange={(e) => onChangeSettings({ ...settings, hudGlow: Number(e.target.value) })}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Particle density
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.hudParticleDensity}
+                onChange={(e) =>
+                  onChangeSettings({ ...settings, hudParticleDensity: Number(e.target.value) })
+                }
+              />
+            </label>
+          </div>
+          <p className="text-[10px] text-slate-500">
+            Panel position/size are adjustable on the HUD itself. Reduced-motion (Appearance tab)
+            also calms HUD animation. Settings persist and reload with ANIS.
+          </p>
+        </section>
       )}
 
       {tab === "diagnostics" && (
@@ -456,7 +644,9 @@ export function SettingsSecurityPanel({
             {diagnostics.map((d) => (
               <li key={d.label} className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-foreground">
-                  <ShieldCheck className={`h-3 w-3 ${d.ok ? "text-[var(--hud-online)]" : "text-muted-foreground"}`} />
+                  <ShieldCheck
+                    className={`h-3 w-3 ${d.ok ? "text-[var(--hud-online)]" : "text-muted-foreground"}`}
+                  />
                   {d.label}
                 </span>
                 <span className="font-mono text-[10px] text-muted-foreground">{d.note}</span>
