@@ -8,6 +8,10 @@ describe("API key format checks", () => {
     expect(checkKeyFormat("openrouter", "not-a-real-key").ok).toBe(false);
     expect(checkKeyFormat("groq", "gsk_short").ok).toBe(false);
     expect(checkKeyFormat("gemini", "AIzaSyD-1234567890abcdefghijklmnopqrstuv").ok).toBe(true);
+    expect(checkKeyFormat("gemini", "AQ.Ab8RN6ExampleDotted.NewerKeyFormat0987654321").ok).toBe(
+      true,
+    );
+    expect(checkKeyFormat("gemini", "key with spaces").ok).toBe(false);
     expect(checkKeyFormat("openrouter", "sk-or-v1-abcdef0123456789abcdef").ok).toBe(true);
     expect(checkKeyFormat("huggingface", "hf_abcdefghijklmnopqrstuvwxyz").ok).toBe(true);
   });
