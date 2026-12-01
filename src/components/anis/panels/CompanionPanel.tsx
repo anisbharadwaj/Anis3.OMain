@@ -4,9 +4,15 @@
 // companion URL with the single-use code — no password, no reusable key.
 // "Install as phone app" uses the browser's own PWA install flow when offered.
 
-import { useEffect, useRef, useState } from "react";
-import { Download, MonitorSmartphone, QrCode, ShieldBan, ShieldCheck } from "lucide-react";
-import { drawQrToCanvas, makeQrMatrix, pairingPayload } from "@/lib/anis/qr";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, MonitorSmartphone, QrCode, ShieldBan, ShieldCheck, Wifi } from "lucide-react";
+import {
+  drawQrToCanvas,
+  detectLanIpv4,
+  lanOrigin,
+  makeQrMatrix,
+  pairingPayload,
+} from "@/lib/anis/qr";
 import {
   approveRemoteRequest,
   confirmDevice,
@@ -23,6 +29,8 @@ import {
   type RemoteRequest,
 } from "@/lib/anis/companion";
 
+const LAN_IP_KEY = "anis3_lan_ip";
+
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -34,6 +42,17 @@ export function CompanionPanel() {
   const [requests, setRequests] = useState<RemoteRequest[]>(() => listRemoteRequests());
   const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null);
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [detectedIp, setDetectedIp] = useState<string | null>(null);
+  const [manualIp, setManualIp] = useState(() => window.localStorage.getItem(LAN_IP_KEY) ?? "");
+
+  // The QR must carry the PC's LAN IPv4 — "localhost" on the phone means the
+  // phone itself. Auto-detect first; manual entry is the honest fallback.
+  useEffect(() => {
+    void detectLanIpv4().then((ip) => setDetectedIp(ip));
+  }, []);
+
+  const effectiveIp = manualIp.trim() || detectedIp || "";
+  const serverPort = window.location.port || "80";
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -54,14 +73,26 @@ export function CompanionPanel() {
   }, []);
 
   useEffect(() => {
-    if (!pairing || !qrCanvasRef.current) return;
+    if (!pairing || !qrCanvasRef.current || !effectiveIp) return;
     try {
-      const matrix = makeQrMatrix(pairingPayload(window.location.origin, pairing.code));
+      const matrix = makeQrMatrix(pairingPayload(lanOrigin(effectiveIp, serverPort), pairing.code));
       drawQrToCanvas(qrCanvasRef.current, matrix, 220);
     } catch {
       // QR draw failure must not break pairing — the numeric code still works.
     }
-  }, [pairing]);
+  }, [pairing, effectiveIp, serverPort]);
+
+  const setManualIpPersisted = useMemo(
+    () => (value: string) => {
+      setManualIp(value);
+      try {
+        window.localStorage.setItem(LAN_IP_KEY, value.trim());
+      } catch {
+        /* storage unavailable */
+      }
+    },
+    [],
+  );
 
   return (
     <div className="space-y-4">
@@ -70,10 +101,44 @@ export function CompanionPanel() {
           <MonitorSmartphone size={15} /> Pair your Android phone
         </h3>
         <p className="mt-1 text-xs text-slate-400">
-          Scan the QR with your phone camera, or start pairing and enter the 6-digit code at the
-          same address on your phone (same Wi-Fi). The code is single-use and contains no password
-          or reusable key.
+          Scan the QR with your phone camera, or open the address below on your phone. Phone and PC
+          must be on the same Wi-Fi. The code is single-use and contains no password or reusable
+          key.
         </p>
+        <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+          <p className="flex items-start gap-1.5">
+            <Wifi size={13} className="mt-0.5 shrink-0" />
+            <span>
+              For the phone to reach this PC, the server must listen on your LAN: start it with{" "}
+              <code className="rounded bg-black/30 px-1">npm run dev -- --host --port 8080</code>{" "}
+              and allow Node.js through the Windows firewall prompt once. Or use the desktop
+              shortcut from <code className="rounded bg-black/30 px-1">INSTALL_ANIS_3_0.ps1</code>,
+              which already does this.
+            </span>
+          </p>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+          <label className="text-slate-400" htmlFor="anis-lan-ip">
+            PC LAN IP (from <code className="rounded bg-black/30 px-1">ipconfig</code> → IPv4
+            Address):
+          </label>
+          <input
+            id="anis-lan-ip"
+            value={manualIp}
+            onChange={(e) => setManualIpPersisted(e.target.value)}
+            placeholder={detectedIp ?? "192.168.1.42"}
+            className="w-40 rounded border border-white/20 bg-black/30 px-2 py-1 font-mono text-slate-200 outline-none focus:border-cyan-400"
+          />
+          {effectiveIp ? (
+            <span className="text-emerald-300">
+              Using {manualIp.trim() || "auto-detected"} {manualIp.trim() ? "" : "· " + effectiveIp}
+            </span>
+          ) : (
+            <span className="text-amber-300">
+              Auto-detect failed (browser hides LAN IPs) — type your PC's IPv4 above.
+            </span>
+          )}
+        </div>
         {installEvent && (
           <button
             className="mt-2 flex items-center gap-1.5 rounded bg-violet-700/70 px-3 py-1.5 text-xs text-white hover:bg-violet-700"
@@ -95,11 +160,17 @@ export function CompanionPanel() {
         ) : (
           <div className="mt-2 rounded-lg bg-black/30 p-3">
             <div className="flex flex-wrap items-center gap-4">
-              <canvas
-                ref={qrCanvasRef}
-                className="rounded-lg border-4 border-white bg-white"
-                aria-label="Pairing QR code"
-              />
+              {effectiveIp ? (
+                <canvas
+                  ref={qrCanvasRef}
+                  className="rounded-lg border-4 border-white bg-white"
+                  aria-label="Pairing QR code"
+                />
+              ) : (
+                <div className="flex h-[140px] w-[140px] items-center justify-center rounded-lg border-2 border-dashed border-slate-600 text-center text-[10px] text-slate-500">
+                  QR ready once a LAN IP is set above
+                </div>
+              )}
               <div>
                 <p className="flex items-center gap-1 text-[11px] text-slate-400">
                   <QrCode size={12} /> Scan to pair, or enter this code:
@@ -107,6 +178,11 @@ export function CompanionPanel() {
                 <p className="mt-1 font-mono text-3xl tracking-widest text-cyan-300">
                   {pairing.code}
                 </p>
+                {effectiveIp && (
+                  <p className="mt-1 break-all font-mono text-[10px] text-slate-500">
+                    {lanOrigin(effectiveIp, serverPort)}/companion?code={pairing.code}
+                  </p>
+                )}
                 <p className="mt-1 text-[11px] text-slate-500">
                   Expires {new Date(pairing.expiresAt).toLocaleTimeString()} · single-use
                 </p>
