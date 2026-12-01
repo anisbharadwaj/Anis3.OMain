@@ -201,7 +201,7 @@ export function ProviderHubPanel() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+    <div className="flex flex-col gap-3">
       {/* Ollama — local, no key */}
       <div className="hud-card p-4">
         <div className="mb-2 flex items-center gap-2">

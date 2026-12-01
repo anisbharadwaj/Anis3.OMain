@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   Crown,
@@ -62,6 +62,29 @@ export function SettingsSecurityPanel({
     Array<{ label: string; ok: boolean; note: string }>
   >([]);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const userTouchedTab = useRef(false);
+  const autoOpenedKeyTab = useRef(false);
+
+  const selectTab = (next: Tab) => {
+    userTouchedTab.current = true;
+    setTab(next);
+  };
+
+  const geminiDiag = diagnostics.find((d) => d.label === "Gemini Brain API");
+  const geminiResolved = Boolean(
+    geminiDiag && geminiDiag.note !== "Checking live connection\u2026",
+  );
+  const geminiOk = geminiDiag?.ok ?? false;
+
+  // If Gemini is not verified, open the key screen automatically (once, and
+  // only while the owner has not chosen a tab themselves).
+  useEffect(() => {
+    if (autoOpenedKeyTab.current || userTouchedTab.current) return;
+    if (geminiResolved && !geminiOk) {
+      autoOpenedKeyTab.current = true;
+      setTab("providers");
+    }
+  }, [geminiResolved, geminiOk]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -186,7 +209,7 @@ export function SettingsSecurityPanel({
   };
 
   return (
-    <div className="flex min-h-0 flex-col gap-3">
+    <div className="flex flex-col gap-3">
       <p className="text-right text-[10px] text-muted-foreground/60">
         ANIS 3.0 · v{ANIS_APP_VERSION}
       </p>
@@ -195,7 +218,7 @@ export function SettingsSecurityPanel({
           SELF-CHECK — RUNNING VERSION: {ANIS_APP_VERSION}
         </div>
         <p className="mt-0.5 text-muted-foreground">
-          The current release is <strong>v3.2.0</strong>. If the version above is older, or the "API
+          The current release is <strong>v3.2.1</strong>. If the version above is older, or the "API
           Keys &amp; Doctor" tab below is missing, this laptop is running stale code. Fix in
           PowerShell:
         </p>
@@ -206,6 +229,15 @@ export function SettingsSecurityPanel({
           Vite reads .env only at startup — after pulling, fully stop the server (Ctrl+C) and start
           it again, then hard-refresh the browser (Ctrl+Shift+R).
         </p>
+        {geminiResolved && !geminiOk && (
+          <button
+            type="button"
+            onClick={() => selectTab("providers")}
+            className="mt-2 w-full rounded-lg border border-amber-400/50 bg-amber-400/15 px-3 py-2 font-mono text-[11px] font-bold text-amber-200 hover:bg-amber-400/25"
+          >
+            ⚠ GEMINI IS NOT ACTIVE — ADD YOUR API KEY NOW →
+          </button>
+        )}
       </div>
       {/* Tabs */}
       <div className="flex flex-wrap gap-1">
@@ -213,7 +245,7 @@ export function SettingsSecurityPanel({
           <button
             key={t.id}
             type="button"
-            onClick={() => setTab(t.id)}
+            onClick={() => selectTab(t.id)}
             className={`rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
               tab === t.id
                 ? "border-primary bg-accent text-primary"
@@ -690,7 +722,7 @@ export function SettingsSecurityPanel({
                   {d.label === "Gemini Brain API" && !d.ok && (
                     <button
                       type="button"
-                      onClick={() => setTab("providers")}
+                      onClick={() => selectTab("providers")}
                       className="rounded border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 hover:bg-amber-400/20"
                     >
                       ADD KEY →
