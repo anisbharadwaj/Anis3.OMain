@@ -106,6 +106,13 @@ export interface AnisSettings {
   liveCaptions: boolean;
   density: LayoutDensity;
   reducedMotion: boolean;
+  ownerName: string;
+  voiceLanguages: string[];
+  introEnabled: boolean;
+  introMusic: boolean;
+  eyeLockEnabled: boolean;
+  showIntro: boolean;
+  greetingLanguage: string;
 }
 
 export const STORAGE_KEYS = {
@@ -123,18 +130,74 @@ export const STORAGE_KEYS = {
 export const DEFAULT_SETTINGS: AnisSettings = {
   speakReplies: true,
   speechRate: 1.05,
-  speechPitch: 1,
+  speechPitch: 1.18,
   voiceName: "",
   pinchSensitivity: 0.55,
   faceStyle: "orb",
-  voiceProfile: "friendly",
+  voiceProfile: "cute",
   language: "en-US",
   permissionTier: "ASSIST",
   doubleClapWake: false,
   liveCaptions: true,
   density: "normal",
   reducedMotion: false,
+  ownerName: "Anis Bharadwaj",
+  voiceLanguages: ["en-US", "hi-IN", "as-IN", "ne-NP"],
+  introEnabled: true,
+  introMusic: true,
+  eyeLockEnabled: false,
+  showIntro: true,
+  greetingLanguage: "en-US",
 };
+
+export const ANIS_LANGUAGES: Array<{ code: string; label: string; native: string }> = [
+  { code: "en-US", label: "English", native: "English" },
+  { code: "hi-IN", label: "Hindi", native: "हिन्दी" },
+  { code: "as-IN", label: "Assamese", native: "অসমীয়া" },
+  { code: "ne-NP", label: "Nepali", native: "नेपाली" },
+  { code: "bn-IN", label: "Bengali", native: "বাংলা" },
+  { code: "mr-IN", label: "Marathi", native: "मराठी" },
+  { code: "ta-IN", label: "Tamil", native: "தமிழ்" },
+  { code: "te-IN", label: "Telugu", native: "తెలుగు" },
+  { code: "gu-IN", label: "Gujarati", native: "ગુજરાતી" },
+  { code: "kn-IN", label: "Kannada", native: "ಕನ್ನಡ" },
+  { code: "ml-IN", label: "Malayalam", native: "മലയാളം" },
+  { code: "pa-IN", label: "Punjabi", native: "ਪੰਜਾਬੀ" },
+  { code: "ur-PK", label: "Urdu", native: "اردو" },
+  { code: "es-ES", label: "Spanish", native: "Español" },
+  { code: "fr-FR", label: "French", native: "Français" },
+  { code: "ja-JP", label: "Japanese", native: "日本語" },
+];
+
+export const GREETINGS: Record<string, { morning: string; afternoon: string; evening: string }> = {
+  "en-US": {
+    morning: "Good morning, Sir! How may I help you today? What's your plan for today?",
+    afternoon: "Good afternoon, Sir! How may I help you today? What's your plan for today?",
+    evening: "Good evening, Sir! How may I help you today? What's your plan for today?",
+  },
+  "hi-IN": {
+    morning: "सुप्रभात, सर! आज मैं आपकी क्या मदद कर सकता हूँ? आज की आपकी क्या प्लान है?",
+    afternoon: "नमस्कार, सर! आज मैं आपकी क्या मदद कर सकता हूँ? आज की आपकी क्या प्लान है?",
+    evening: "शुभ संध्या, सर! आज मैं आपकी क्या मदद कर सकता हूँ? आज की आपकी क्या प्लान है?",
+  },
+  "as-IN": {
+    morning: "শুদ গুধাঁনি, চাহঁদেব! আজি মই আপোনাক কেনেকৈ সহায় কৰিব পাৰোঁ? আজিৰ আপোনাৰ পৰিকল্পনা কি?",
+    afternoon: "নমস্কাৰ, চাহঁদেব! আজি মই আপোনাক কেনেকৈ সহায় কৰিব পাৰোঁ? আজিৰ আপোনাৰ পৰিকল্পনা কি?",
+    evening: "শুভ সন্ধিয়া, চাহঁদেব! আজি মই আপোনাক কেনেকৈ সহায় কৰিব পাৰোঁ? আজিৰ আপোনাৰ পৰিকল্পনা কি?",
+  },
+  "ne-NP": {
+    morning: "शुभ प्रभात, सर! आज म तपाईंलाई कसरी सहयोग गर्न सक्छु? आजको तपाईंको योजना के हो?",
+    afternoon: "नमस्ते, सर! आज म तपाईंलाई कसरी सहयोग गर्न सक्छु? आजको तपाईंको योजना के हो?",
+    evening: "शुभ साँझ, सर! आज म तपाईंलाई कसरी सहयोग गर्न सक्छु? आजको तपाईंको योजना के हो?",
+  },
+};
+
+export function greetingFor(language: string, hour: number): string {
+  const set = GREETINGS[language] ?? GREETINGS["en-US"];
+  if (hour < 12) return set.morning;
+  if (hour < 17) return set.afternoon;
+  return set.evening;
+}
 
 export const VOICE_PROFILE_PRESETS: Record<VoiceProfile, { label: string; rate: number; pitch: number }> = {
   cute: { label: "Cute", rate: 1.08, pitch: 1.22 },

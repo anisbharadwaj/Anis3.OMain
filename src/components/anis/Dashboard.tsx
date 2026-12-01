@@ -46,6 +46,8 @@ import { ProductivityAgentsPanel } from "@/components/anis/ProductivityAgentsPan
 import { SocialHubPanel } from "@/components/anis/SocialHubPanel";
 import { SettingsSecurityPanel } from "@/components/anis/SettingsSecurityPanel";
 import { CommandPaletteDialog } from "@/components/anis/CommandPaletteDialog";
+import { IntroSequence } from "@/components/anis/IntroSequence";
+import { EyeLockGate } from "@/components/anis/EyeLockGate";
 
 export const MODE_ORDER: AnisMode[] = [
   "assistant",
@@ -118,6 +120,9 @@ export function Dashboard() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [introDone, setIntroDone] = useState(false);
+  const [eyeLockOpen, setEyeLockOpen] = useState(false);
+  const [settingsUnlocked, setSettingsUnlocked] = useState(false);
   const [chatOpen, setChatOpen] = useState(true);
   const [chatWidthIdx, setChatWidthIdx] = useState(0);
   const [diagOpen, setDiagOpen] = useState(false);
@@ -497,6 +502,24 @@ export function Dashboard() {
     toast.success("Exported ANIS data JSON.");
   };
 
+  // Opening Settings (mode or dialog) requires the eye-lock when enabled.
+  const requestSettings = useCallback(() => {
+    if (settings.eyeLockEnabled && !settingsUnlocked) {
+      setEyeLockOpen(true);
+      return;
+    }
+    setSettingsOpen(true);
+  }, [settings.eyeLockEnabled, settingsUnlocked]);
+
+  const openSettingsMode = useCallback(() => {
+    if (settings.eyeLockEnabled && !settingsUnlocked) {
+      setEyeLockOpen(true);
+      return;
+    }
+    setMode("settings");
+    logAction("Opened Settings Center");
+  }, [logAction, settings.eyeLockEnabled, settingsUnlocked]);
+
   const pendingApprovals = approvals.filter((a) => a.status === "pending").length;
   const openTasks = tasks.filter((t) => !t.completed).length;
   const orbMood: AnisMood =
@@ -555,6 +578,21 @@ export function Dashboard() {
     </button>
   );
 
+  if (!introDone) {
+    return (
+      <IntroSequence
+        ownerName={settings.ownerName}
+        enabled={settings.introEnabled && settings.showIntro}
+        music={settings.introMusic}
+        greetingLanguage={settings.greetingLanguage}
+        onDone={() => {
+          setIntroDone(true);
+          setSettings((s) => ({ ...s, showIntro: false }));
+        }}
+      />
+    );
+  }
+
   return (
     <div
       className={`flex h-[100dvh] w-full flex-col overflow-hidden bg-background ${layout.profile === "compact" ? "text-[13px]" : ""}`}
@@ -600,7 +638,7 @@ export function Dashboard() {
         {chatToggle}
         <button
           type="button"
-          onClick={() => setSettingsOpen(true)}
+          onClick={openSettingsMode}
           aria-label="Open settings"
           className="rounded-md border border-border p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
@@ -752,6 +790,7 @@ export function Dashboard() {
                 onChangeSettings={setSettings}
                 onResolveApproval={handleResolveApproval}
                 onCreateDryRunApproval={handleCreateDryRunApproval}
+                onOpenEyeLockSetup={() => setEyeLockOpen(true)}
               />
             )}
 
@@ -820,6 +859,16 @@ export function Dashboard() {
           </div>
         </div>
       )}
+
+      <EyeLockGate
+        open={eyeLockOpen}
+        onUnlocked={() => {
+          setSettingsUnlocked(true);
+          setEyeLockOpen(false);
+          setSettingsOpen(true);
+        }}
+        onClose={() => setEyeLockOpen(false)}
+      />
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} onChange={setSettings} />
       <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
