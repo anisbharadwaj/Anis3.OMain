@@ -44,6 +44,7 @@ import { GestureControlPanel } from "@/components/anis/GestureControlPanel";
 import { TasksAndActivity } from "@/components/anis/TasksAndActivity";
 import { HelpDialog, InstallDialog, SettingsDialog } from "@/components/anis/AnisDialogs";
 import { VideoStudioPanel } from "@/components/anis/VideoStudioPanel";
+import { VideoForgePanel } from "@/components/anis/panels/VideoForgePanel";
 import { ProductivityAgentsPanel } from "@/components/anis/ProductivityAgentsPanel";
 import { SocialHubPanel } from "@/components/anis/SocialHubPanel";
 import { SettingsSecurityPanel } from "@/components/anis/SettingsSecurityPanel";
@@ -975,12 +976,15 @@ export function Dashboard() {
             )}
 
             {mode === "video" && (
-              <VideoStudioPanel
-                scenes={scenes}
-                onChangeScenes={setScenes}
-                onSpeakPreview={speakText}
-                onRunAgentPrompt={(agent, prompt) => handleRunAgent(agent, prompt, "video")}
-              />
+              <>
+                <VideoForgePanel />
+                <VideoStudioPanel
+                  scenes={scenes}
+                  onChangeScenes={setScenes}
+                  onSpeakPreview={speakText}
+                  onRunAgentPrompt={(agent, prompt) => handleRunAgent(agent, prompt, "video")}
+                />
+              </>
             )}
 
             {mode === "pc" && (

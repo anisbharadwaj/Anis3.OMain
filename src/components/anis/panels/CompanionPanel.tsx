@@ -1,9 +1,12 @@
 // ANIS 3.0 — Android Companion pairing panel (desktop side).
-// Short-lived 6-digit pairing code, device confirmation, revocation, remote
-// request inbox with per-request approval. No reusable key inside the code.
+// QR code + short-lived 6-digit pairing code, device confirmation, revocation,
+// remote request inbox with per-request approval. The QR encodes the LAN
+// companion URL with the single-use code — no password, no reusable key.
+// "Install as phone app" uses the browser's own PWA install flow when offered.
 
-import { useEffect, useState } from "react";
-import { MonitorSmartphone, ShieldBan, ShieldCheck } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Download, MonitorSmartphone, QrCode, ShieldBan, ShieldCheck } from "lucide-react";
+import { drawQrToCanvas, makeQrMatrix, pairingPayload } from "@/lib/anis/qr";
 import {
   approveRemoteRequest,
   confirmDevice,
@@ -20,10 +23,17 @@ import {
   type RemoteRequest,
 } from "@/lib/anis/companion";
 
+interface InstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
 export function CompanionPanel() {
   const [pairing, setPairing] = useState<PairingCode | null>(null);
   const [devices, setDevices] = useState<PairedDevice[]>(() => listDevices());
   const [requests, setRequests] = useState<RemoteRequest[]>(() => listRemoteRequests());
+  const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null);
+  const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -34,6 +44,25 @@ export function CompanionPanel() {
     return () => clearInterval(t);
   }, []);
 
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallEvent(e as InstallPromptEvent);
+    };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+  }, []);
+
+  useEffect(() => {
+    if (!pairing || !qrCanvasRef.current) return;
+    try {
+      const matrix = makeQrMatrix(pairingPayload(window.location.origin, pairing.code));
+      drawQrToCanvas(qrCanvasRef.current, matrix, 220);
+    } catch {
+      // QR draw failure must not break pairing — the numeric code still works.
+    }
+  }, [pairing]);
+
   return (
     <div className="space-y-4">
       <section className="rounded-xl border border-white/10 bg-white/5 p-4">
@@ -41,10 +70,21 @@ export function CompanionPanel() {
           <MonitorSmartphone size={15} /> Pair your Android phone
         </h3>
         <p className="mt-1 text-xs text-slate-400">
-          1. Start pairing → ANIS shows a 6-digit code valid for 5 minutes. 2. On the phone, open
-          the ANIS companion page over your local network and enter the code. 3. Confirm the device
-          here. The code is single-use and contains no password or reusable key.
+          Scan the QR with your phone camera, or start pairing and enter the 6-digit code at the
+          same address on your phone (same Wi-Fi). The code is single-use and contains no password
+          or reusable key.
         </p>
+        {installEvent && (
+          <button
+            className="mt-2 flex items-center gap-1.5 rounded bg-violet-700/70 px-3 py-1.5 text-xs text-white hover:bg-violet-700"
+            onClick={() => {
+              void installEvent.prompt();
+              setInstallEvent(null);
+            }}
+          >
+            <Download size={13} /> Install ANIS as a phone app (no browser bar)
+          </button>
+        )}
         {!pairing ? (
           <button
             className="mt-2 rounded bg-cyan-700/70 px-3 py-1 text-xs text-white hover:bg-cyan-700"
@@ -54,13 +94,24 @@ export function CompanionPanel() {
           </button>
         ) : (
           <div className="mt-2 rounded-lg bg-black/30 p-3">
-            <p className="text-[11px] text-slate-400">
-              Enter this code in the ANIS companion on your phone:
-            </p>
-            <p className="mt-1 font-mono text-3xl tracking-widest text-cyan-300">{pairing.code}</p>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Expires {new Date(pairing.expiresAt).toLocaleTimeString()} · single-use
-            </p>
+            <div className="flex flex-wrap items-center gap-4">
+              <canvas
+                ref={qrCanvasRef}
+                className="rounded-lg border-4 border-white bg-white"
+                aria-label="Pairing QR code"
+              />
+              <div>
+                <p className="flex items-center gap-1 text-[11px] text-slate-400">
+                  <QrCode size={12} /> Scan to pair, or enter this code:
+                </p>
+                <p className="mt-1 font-mono text-3xl tracking-widest text-cyan-300">
+                  {pairing.code}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Expires {new Date(pairing.expiresAt).toLocaleTimeString()} · single-use
+                </p>
+              </div>
+            </div>
           </div>
         )}
         <div className="mt-3 space-y-1">

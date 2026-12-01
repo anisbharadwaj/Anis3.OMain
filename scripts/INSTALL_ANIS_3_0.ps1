@@ -57,9 +57,38 @@ Write-Step "Verifying production build"
 if ($LASTEXITCODE -ne 0) { Write-Warn2 "Build failed. Review the errors above."; exit 1 }
 Write-Ok "Build succeeded"
 
+Write-Step "Creating Start Menu + Desktop shortcuts (one-click launch)"
+$launchScript = Join-Path $PSScriptRoot "LAUNCH_ANIS.ps1"
+$wsh = New-Object -ComObject WScript.Shell
+
+$startMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+if (-not (Test-Path $startMenuDir)) { $startMenuDir = $null }
+$desktopDir = [Environment]::GetFolderPath("Desktop")
+
+$shortcutTargets = @()
+if ($startMenuDir) { $shortcutTargets += (Join-Path $startMenuDir "ANIS 3.0.lnk") }
+if ($desktopDir) { $shortcutTargets += (Join-Path $desktopDir "ANIS 3.0.lnk") }
+
+foreach ($lnkPath in $shortcutTargets) {
+    try {
+        $lnk = $wsh.CreateShortcut($lnkPath)
+        $lnk.TargetPath = "powershell.exe"
+        $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$launchScript`""
+        $lnk.WorkingDirectory = $repoRoot
+        $lnk.Description = "Launch ANIS 3.0 in an Edge app window"
+        $iconSource = Join-Path $repoRoot "public\icon-192.png"
+        if (Test-Path $iconSource) { $lnk.IconLocation = "$iconSource, 0" }
+        $lnk.Save()
+        Write-Ok "Shortcut: $lnkPath"
+    } catch {
+        Write-Warn2 "Could not create shortcut $lnkPath — $($_.Exception.Message)"
+    }
+}
+
 Write-Host ""
 Write-Host "ANIS 3.0 install finished." -ForegroundColor Green
-Write-Host "Start the dev server with:  npm run dev"
+Write-Host "Launch ANIS anytime with:   double-click 'ANIS 3.0' on the Desktop / Start Menu"
+Write-Host "Or run directly:            powershell -ExecutionPolicy Bypass -File scripts\LAUNCH_ANIS.ps1"
 Write-Host "Check Ollama at any time:   powershell -File scripts\TEST_ANIS_OLLAMA.ps1"
 Write-Host "Full diagnostics:           powershell -File scripts\ANIS_DIAGNOSTICS.ps1"
 Write-Host ""

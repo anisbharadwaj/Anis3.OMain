@@ -174,3 +174,32 @@ Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passi
 2. Toolbox data persists in browser localStorage (same model as existing life data); cloud sync is not implemented.
 3. Reminder pop-ups require the browser notification permission; without it, reminders are still listed in the panel.
 4. Toolbox utilities are local-only by design — no paid API, no data leaves the device.
+
+## Video Forge + QR pairing + one-click desktop (upgrade 6)
+
+| # | Feature | Status | Evidence |
+|---|---|---|---|
+| V1 | AI-written reel script (hook, scenes, narration, CTA) via Gemini | IMPLEMENTED AND TESTED | `aiScriptPrompt` + `parseAiScenes` (strict-JSON contract, fences stripped, durations clamped, 90s cap) in `src/lib/anis/video-forge.ts`; live model call needs the owner's configured key |
+| V2 | Curated local hook library fallback (no key needed) | IMPLEMENTED AND TESTED | `HOOK_LIBRARY` + `pickHooks` (deterministic, distinct, topic-filled) |
+| V3 | Viral hook variants with rationale + "use as hook" | IMPLEMENTED AND TESTED | `pickHooks(topic, 5)` in `VideoForgePanel`; honestly labelled as AI analysis + curated patterns, NOT live trend data |
+| V4 | Animated 9:16 render: gradients, particles, kinetic text, transitions, ANIS avatar | IMPLEMENTED BUT NOT VERIFIED | Real canvas renderer in `VideoForgePanel.drawFrame`; runtime recording requires a real browser (Chrome/Edge) — not executable in this sandbox |
+| V5 | Real export: canvas.captureStream + MediaRecorder, MP4 preferred, WebM fallback labelled | IMPLEMENTED BUT NOT VERIFIED | `chooseRecorderMime` tested (mp4→webm preference, null when unsupported); actual file output needs the owner's browser |
+| V6 | Preview player + download after render | IMPLEMENTED BUT NOT VERIFIED | Blob URL + `<video controls>` + real `download` anchor named `anis-reel-YYYYMMDD-HHMM.<ext>`; needs runtime verification |
+| V7 | Narration via TTS during render/preview | IMPLEMENTED | SpeechSynthesis per scene; browsers cannot capture TTS into the recording (stated in UI) |
+| V8 | Microphone voice-over mixed into export | IMPLEMENTED BUT NOT VERIFIED | Explicit consent via getUserMedia; AudioContext mixed into MediaRecorder stream; needs real hardware |
+| V9 | Instagram publish with viral caption + hashtags | PARTIALLY IMPLEMENTED (BY DESIGN) | AI/local caption packs + one-tap approve → clipboard + opens instagram.com. Automated personal-account posting is REFUSED: Meta exposes no official API — the final tap is always the owner's |
+| V10 | QR code pairing | IMPLEMENTED AND TESTED | Offline MIT `qrcode-generator` vendored as a dependency; `makeQrMatrix/drawQrToCanvas` tested (finder patterns, determinism); payload = LAN URL + single-use code, no secrets; scanning + desktop confirmation needs the owner's phone |
+| V11 | Companion page auto-pair from QR `?code=` | IMPLEMENTED AND TESTED | `src/routes/companion.tsx` prefills and submits once; device still PENDING until desktop confirms |
+| V12 | "Install ANIS as a phone app" (PWA) | IMPLEMENTED BUT NOT VERIFIED | `beforeinstallprompt` capture + prompt button in CompanionPanel; `public/sw.js` offline app shell (never caches /api or Supabase); registered in production builds only |
+| V13 | Standalone signed Android APK | NOT IMPLEMENTED | Requires a Capacitor/Android build chain and a signing key; PWA install is the delivered path |
+| V14 | One-click desktop launch (Desktop + Start Menu shortcuts, Edge app window) | IMPLEMENTED BUT NOT VERIFIED | `scripts/LAUNCH_ANIS.ps1` (starts server if down, waits, opens `--app=` window) + shortcut creation in `INSTALL_ANIS_3_0.ps1`; needs the owner's PC |
+| V15 | Signed MSIX installer | NOT IMPLEMENTED | Requires a code-signing certificate; documented PowerShell bootstrapper remains the delivery path |
+
+## Known limitations (upgrade 6)
+
+1. The render/export pipeline was verified by logic tests and a successful production build, but actual video recording must be confirmed in Chrome/Edge on the owner's PC — the sandbox cannot run a browser.
+2. MP4 output depends on browser codec support (Chrome/Edge recent versions record MP4; older ones fall back to WebM, clearly labelled).
+3. TTS narration cannot be captured into recordings (browser limitation); use the consent-gated mic option for voiced exports.
+4. No live trending data: Instagram/TikTok expose no official trending API. Hook analysis = Gemini reasoning + curated patterns.
+5. Instagram auto-posting is impossible via official APIs for personal accounts; ANIS prepares and hands off with one approval tap.
+6. The QR encodes a LAN URL — phone and PC must share the Wi-Fi network; remote pairing would need an authenticated relay (not built).
