@@ -124,8 +124,8 @@ export function catalogEntry(providerId: string): ProviderCatalogEntry | undefin
 const FORMAT_RULES: Record<string, { minLength: number; pattern?: RegExp; hint: string }> = {
   gemini: {
     minLength: 20,
-    pattern: /^[A-Za-z0-9_-]+$/,
-    hint: "Google AI Studio keys are alphanumeric strings.",
+    pattern: /^[A-Za-z0-9_.-]+$/,
+    hint: "Google AI Studio keys are alphanumeric strings (classic AIza... or newer AQ.... format with dots).",
   },
   openrouter: {
     minLength: 20,
