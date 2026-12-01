@@ -17,9 +17,9 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  checkKeyFormat,
   DOCTOR_STATUS_HELP,
   PROVIDER_CATALOG,
-  runDoctor,
   type DoctorStatus,
 } from "@/lib/anis/api-doctor";
 
@@ -83,63 +83,77 @@ export function ProviderHubPanel() {
 
   useEffect(() => {
     void probeOllama();
-    void probeGemini();
+    void (async () => {
+      const { SUPABASE_CONFIGURED } = await import("@/lib/supabase");
+      if (!SUPABASE_CONFIGURED) {
+        setGemini({ configured: false, models: [] });
+        setDoctorStatus("PROVIDER_UNAVAILABLE");
+        setDoctorMsg(
+          "CLOUD NOT CONFIGURED — this app was started without a .env. Create .env with VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then stop the dev server and run npm run dev again (Vite reads .env only at startup).",
+        );
+        return;
+      }
+      void probeGemini();
+    })();
     setOwnerToken(window.sessionStorage.getItem(OWNER_TOKEN_KEY) ?? "");
   }, [probeGemini, probeOllama]);
 
-  const verifyKey = async () => {
+  const addAndActivateKey = async () => {
     const key = newKey.trim();
     if (!key) {
-      setMessage("Paste a key first. Keys are created in your own provider account.");
+      setMessage("Paste a key first. Create it yourself at aistudio.google.com/api-keys.");
       return;
     }
-    setBusy("verify");
+    setBusy("activate");
     setMessage("");
     try {
-      const { brain } = await import("@/lib/supabase");
-      const r = await brain.verify(key, ownerToken || undefined);
-      if (r.ok) {
-        setDoctorStatus("AUTHENTICATION_VERIFIED");
+      const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
+      if (!SUPABASE_CONFIGURED) {
+        setDoctorStatus("PROVIDER_UNAVAILABLE");
         setDoctorMsg(
-          `Real provider validation succeeded. ${r.models?.length ?? 0} models accessible.`,
+          "CLOUD NOT CONFIGURED — create .env (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) and restart the dev server before adding a key.",
         );
-        setMessage("Key verified. It was never displayed or stored in the browser.");
-      } else {
+        return;
+      }
+      setDoctorStatus("FORMAT_CHECK_PASSED");
+      setDoctorMsg("Step 1/3 — key format looks right. Asking Google to validate it…");
+      const fmt = checkKeyFormat("gemini", key);
+      if (!fmt.ok) {
         setDoctorStatus("INVALID_KEY");
-        setDoctorMsg(r.error ?? "Verification failed.");
-        setMessage("");
+        setDoctorMsg(fmt.reason ?? "Key format not recognized.");
+        setMessage("Nothing was stored — fix the key and try again.");
+        return;
       }
-    } catch (e) {
-      setDoctorStatus("PROVIDER_UNAVAILABLE");
-      setDoctorMsg(e instanceof Error ? e.message : "Verification request failed.");
-    } finally {
-      setBusy("");
+      const v = await brain.verify(key, ownerToken || undefined);
+      if (!v.ok) {
+        setDoctorStatus("INVALID_KEY");
+        setDoctorMsg(v.error ?? "Google rejected this key.");
+        setMessage("Nothing was stored — the doctor rejected the key.");
+        return;
+      }
+      setDoctorStatus("AUTHENTICATION_VERIFIED");
+      setDoctorMsg(
+        `Step 2/3 — Google accepted the key (${v.models?.length ?? 0} models accessible). Installing it server-side…`,
+      );
+      const s = await brain.setKey(key, ownerToken || undefined);
+      if (!s.ok) {
+        setMessage(s.error ?? "Key verified but the server refused to store it.");
+        return;
+      }
+      setDoctorStatus("AUTHENTICATION_VERIFIED");
+      setDoctorMsg(`Key verified and installed. ${s.models?.length ?? 0} models available.`);
+      setMessage("Key verified by Google and stored server-side. ANIS will now use Gemini.");
       setNewKey("");
-    }
-  };
-
-  const saveKey = async () => {
-    const key = newKey.trim();
-    if (!key) {
-      setMessage("Paste a key first.");
-      return;
-    }
-    setBusy("save");
-    setMessage("");
-    try {
-      const { brain } = await import("@/lib/supabase");
-      const r = await brain.setKey(key, ownerToken || undefined);
-      if (r.ok) {
-        setMessage("Key stored server-side and verified.");
-        setDoctorStatus("AUTHENTICATION_VERIFIED");
-        setDoctorMsg(`Key stored. ${r.models?.length ?? 0} models accessible.`);
-        setNewKey("");
-        await probeGemini();
-      } else {
-        setMessage(r.error ?? "Key rejected.");
-      }
+      await probeGemini();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Save failed.");
+      const m = e instanceof Error ? e.message : "Activation failed.";
+      setDoctorStatus("PROVIDER_UNAVAILABLE");
+      setDoctorMsg(m);
+      setMessage(
+        m.includes("Failed to fetch")
+          ? "Gemini Brain unreachable — check VITE_SUPABASE_URL in .env, that the Supabase project is ACTIVE, and that your origin (both localhost:8080 and 127.0.0.1:8080) is in ANIS_ALLOWED_ORIGINS, then restart the dev server."
+          : "",
+      );
     } finally {
       setBusy("");
     }
@@ -298,19 +312,13 @@ export function ProviderHubPanel() {
           />
           <button
             type="button"
-            onClick={() => void verifyKey()}
+            onClick={() => void addAndActivateKey()}
             disabled={busy !== ""}
-            className="rounded-lg border border-border px-3 py-2 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-40"
+            className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 font-mono text-[11px] text-cyan-300 transition-colors hover:bg-cyan-500/20 disabled:opacity-40"
           >
-            {busy === "verify" ? "VERIFYING…" : "VERIFY (real provider call)"}
-          </button>
-          <button
-            type="button"
-            onClick={() => void saveKey()}
-            disabled={busy !== ""}
-            className="rounded-lg border border-cyan-500/40 px-3 py-2 font-mono text-[11px] text-cyan-300 transition-colors hover:bg-cyan-500/10 disabled:opacity-40"
-          >
-            {busy === "save" ? "SAVING…" : "VERIFY & STORE"}
+            {busy === "activate"
+              ? "ACTIVATING…"
+              : "ADD & ACTIVATE KEY (doctor verifies + installs)"}
           </button>
           <button
             type="button"

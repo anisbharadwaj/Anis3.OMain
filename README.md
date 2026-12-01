@@ -26,6 +26,12 @@ prove, and an optional Windows local bridge for owner-approved desktop actions.
 
 Optional mode 15 keeps you accountable: subjects, study sessions with streaks, homework + exam countdowns, habits, pomodoro, spaced revision, PC screen-time sampling via the local bridge (read-only), daily/weekly reports with a focus score, and **Guardian mode** — ANIS nudges you like a parent during study hours and holds its own fun features until your daily target is met. Quick power actions (lock/sleep/restart/shutdown) need exactly one confirmation tap; ANIS never executes a PC reset (it only opens Windows Recovery settings) and never mass-messages or auto-likes on your accounts. See `docs/ACCEPTANCE_TABLE.md` (upgrade 4 section).
 
+## Self-service keys + Toolbox (upgrade 5)
+
+- **One-button key activation (Settings → Providers):** paste your Gemini key, press **ADD & ACTIVATE KEY**, and the built-in API Doctor runs three steps in order — format check, a real Google validation call, then automatic server-side install with a live status re-check. Nothing is stored unless Google actually accepts the key, and the key is never displayed or kept in the browser.
+- **Honest cloud diagnostics:** if the app was started without `.env`, Settings and Providers say exactly that ("Cloud not configured — create .env, then restart the dev server") instead of a vague "unreachable". "Reachable — no key stored yet" is distinguished from "verified".
+- **Toolbox (optional mode 16):** 12 local-only utilities — daily quote, water tracker, 20-20-20 eye breaks, password generator + strength meter, JSON formatter, case converter, unit converter, safe calculator (no `eval`), important dates with countdown, expense tracker with monthly budget, consent-gated timed reminders, and a decision helper. Voice command: "open toolbox".
+
 ## Connected ecosystem (upgrade 2)
 
 - **Social Media Command Center** (Social Hub mode): connect Instagram/Facebook/YouTube/WhatsApp through each platform's **official sign-in only** (ANIS never asks for passwords), unified notification filters, and a Unified Publishing Studio that prepares platform-specific titles/captions and requires **separate approval per destination** — a post is only "published" when the platform confirms it.

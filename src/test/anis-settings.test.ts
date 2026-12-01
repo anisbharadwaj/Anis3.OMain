@@ -22,7 +22,7 @@ describe("owner preferences in defaults", () => {
   it("keeps the nine base modes intact and optional modes opt-in", () => {
     expect(BASE_MODES).toHaveLength(9);
     expect(modesFor(false)).toEqual(BASE_MODES);
-    expect(modesFor(true)).toHaveLength(15);
+    expect(modesFor(true)).toHaveLength(16);
     expect(OPTIONAL_MODES.map((m) => m.id)).toEqual([
       "hq",
       "vault",
@@ -30,6 +30,7 @@ describe("owner preferences in defaults", () => {
       "travel",
       "news",
       "study",
+      "toolbox",
     ]);
   });
 

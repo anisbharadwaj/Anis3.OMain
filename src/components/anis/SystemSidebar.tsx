@@ -17,6 +17,7 @@ import {
   Monitor,
   Share2,
   SlidersHorizontal,
+  Wrench,
 } from "lucide-react";
 import type { AnisMode } from "@/lib/anis-store";
 import { OPTIONAL_MODES } from "@/lib/anis-store";
@@ -132,6 +133,7 @@ const OPTIONAL_ICONS: Record<string, typeof Bot> = {
   travel: Map,
   news: Newspaper,
   study: GraduationCap,
+  toolbox: Wrench,
 };
 
 export function SystemSidebar({

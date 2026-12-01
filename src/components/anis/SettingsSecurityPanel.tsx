@@ -108,7 +108,21 @@ export function SettingsSecurityPanel({
     let cancelled = false;
     void (async () => {
       try {
-        const { brain } = await import("@/lib/supabase");
+        const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
+        if (!SUPABASE_CONFIGURED) {
+          setDiagnostics((prev) =>
+            prev.map((d) =>
+              d.label === "Gemini Brain API"
+                ? {
+                    label: d.label,
+                    ok: false,
+                    note: "Cloud not configured — create .env (VITE_SUPABASE_URL + ANON_KEY), then restart the dev server",
+                  }
+                : d,
+            ),
+          );
+          return;
+        }
         const s = await brain.status();
         if (!cancelled) {
           setDiagnostics((prev) =>
@@ -119,7 +133,7 @@ export function SettingsSecurityPanel({
                     ok: s.configured,
                     note: s.configured
                       ? `Verified server-side — ${s.models.length} models`
-                      : "No working key stored",
+                      : "Reachable — no key stored yet. Add your key in Settings → Providers",
                   }
                 : d,
             ),
@@ -544,8 +558,8 @@ export function SettingsSecurityPanel({
             </label>
             <label className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5">
               <span className="text-[11px]">
-                Optional modes 10–15 (Agent HQ · Vault · Automation · Travel · Daily Briefing ·
-                Study & Life HQ)
+                Optional modes 10–16 (Agent HQ · Vault · Automation · Travel · Daily Briefing ·
+                Study & Life HQ · Toolbox)
               </span>
               <input
                 type="checkbox"
