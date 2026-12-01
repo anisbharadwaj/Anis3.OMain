@@ -223,3 +223,11 @@ Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passi
 1. Focus Guardian stores sessions/config in this browser's localStorage only — clearing site data clears history; no cloud sync.
 2. Strict mode changes tone and reminders; it cannot lock the PC or block apps (needs the local bridge with per-action owner approval).
 3. Desktop notifications for phase completion require the owner to grant Notification permission once (requested on first START).
+
+## API-key screen auto-open (v3.2.1 hotfix)
+
+| # | Feature | Status | Evidence |
+|---|---|---|---|
+| K18 | Settings auto-opens "API Keys & Doctor" when Gemini is not verified | IMPLEMENTED AND TESTED | Render test `anis-settings-render.test.tsx` ("auto-opens the key screen when Gemini is not verified — no click needed"): with a failing Gemini probe the paste box + ADD & ACTIVATE KEY button render without any click; owner tab choice always wins (auto-open fires once and only while the owner has not touched the tabs) |
+| K19 | "GEMINI IS NOT ACTIVE — ADD YOUR API KEY NOW" button on the default Settings view | IMPLEMENTED AND TESTED | Self-check card renders the amber jump button whenever the live Gemini probe resolves not-ok; covered by the same render test |
+| K20 | Panel height-collapse hardening | IMPLEMENTED AND TESTED | Removed `min-h-0`/`flex-1`/`overflow-y-auto` chains from the Settings and Provider Hub roots (they can collapse to zero height inside constrained flex ancestors in some browsers); plain column layout — content always visible, page scrolls |
