@@ -15,6 +15,19 @@ export async function bridgeHealth(): Promise<boolean> {
   }
 }
 
+export interface ScreentimeSample {
+  process: string | null;
+  title: string;
+}
+
+export async function screentimeSample(): Promise<ScreentimeSample | null> {
+  try {
+    return await callBridgeAction<ScreentimeSample>("screentime.sample.read", {}, false);
+  } catch {
+    return null;
+  }
+}
+
 export async function bridgePair(pairingToken: string): Promise<boolean> {
   const res = await fetch(`${BRIDGE_URL}/pair`, {
     method: "POST",

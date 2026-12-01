@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import {
   Bot,
   Database,
+  GraduationCap,
   Map,
   Newspaper,
   Workflow,
@@ -130,6 +131,7 @@ const OPTIONAL_ICONS: Record<string, typeof Bot> = {
   automation: Workflow,
   travel: Map,
   news: Newspaper,
+  study: GraduationCap,
 };
 
 export function SystemSidebar({

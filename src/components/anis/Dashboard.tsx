@@ -57,9 +57,18 @@ import { SocialCenterPanel } from "@/components/anis/panels/SocialCenterPanel";
 import { PCManagementPanel } from "@/components/anis/panels/PCManagementPanel";
 import { TravelPanel } from "@/components/anis/panels/TravelPanel";
 import { NewsPanel } from "@/components/anis/panels/NewsPanel";
+import { LifeCenterPanel } from "@/components/anis/panels/LifeCenterPanel";
 import { CompanionPanel } from "@/components/anis/panels/CompanionPanel";
 import { HolographicHUD } from "@/components/anis/hud/HolographicHUD";
 import { cloudLoad, cloudSave } from "@/lib/cloud-sync";
+import {
+  endStudySession,
+  generateDailyReport,
+  guardianNudge,
+  listSubjects,
+  setGuardian,
+  startStudySession,
+} from "@/lib/anis/life";
 import { createClapDetector, type ClapDetector } from "@/lib/clap-detect";
 import { anisLedger, anisOrchestrator, recoverInterruptedTasks } from "@/lib/anis/runtime";
 import { modesFor } from "@/lib/anis-store";
@@ -309,6 +318,52 @@ export function Dashboard() {
       if (/hide( the)? holographic hud|holographic (mode|hud) off|close holographic/.test(lower)) {
         setSettings((s) => ({ ...s, holographicHud: false }));
         logAction("Holographic HUD hidden by command");
+        return;
+      }
+
+      // Study & Life HQ voice commands (local, deterministic — no model call).
+      if (/(open |show |activate )?(study|life) (mode|hq|center)|study mode on/.test(lower)) {
+        setSettings((s) => ({ ...s, optionalModesEnabled: true }));
+        setMode("study");
+        logAction("Study & Life HQ opened by command");
+        return;
+      }
+      if (/start (a )?(study|focus) (session|timer)|start studying/.test(lower)) {
+        try {
+          const subjects = listSubjects();
+          startStudySession(subjects[0]?.id ?? "");
+          toast.success("Study session started — ANIS is timing you.");
+        } catch {
+          toast.error("A study session is already running.");
+        }
+        return;
+      }
+      if (/end (my )?(study|focus) (session|timer)|stop studying/.test(lower)) {
+        try {
+          const ended = endStudySession("good");
+          toast.success(`Session banked: ${ended.minutes} minutes.`);
+        } catch {
+          toast.error("No active study session.");
+        }
+        return;
+      }
+      if (
+        /daily (report|summary)|end of (the )?day (report|summary)|how (did|was) (i|my) (do|today)/.test(
+          lower,
+        )
+      ) {
+        const report = generateDailyReport();
+        toast.success(
+          `Study ${report.studyMinutes} min · focus ${report.focusScore}/100 · overdue ${report.assignmentsOverdue}`,
+        );
+        return;
+      }
+      if (
+        /guardian mode (on|off|enable|disable)|be (my|strict like) (mom|dad|parent)/.test(lower)
+      ) {
+        const enable = /on|enable|parent/.test(lower);
+        setGuardian({ enabled: enable });
+        toast.success(enable ? guardianNudge() : "Guardian mode off.");
         return;
       }
 
@@ -977,6 +1032,8 @@ export function Dashboard() {
             {mode === "travel" && <TravelPanel />}
 
             {mode === "news" && <NewsPanel />}
+
+            {mode === "study" && <LifeCenterPanel />}
 
             {!dockVisible && mode !== "settings" && (
               <div className="hud-card flex min-h-[320px] flex-col p-3">

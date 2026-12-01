@@ -540,7 +540,8 @@ export function SettingsSecurityPanel({
             </label>
             <label className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5">
               <span className="text-[11px]">
-                Optional modes 10–14 (Agent HQ · Vault · Automation · Travel · Daily Briefing)
+                Optional modes 10–15 (Agent HQ · Vault · Automation · Travel · Daily Briefing ·
+                Study & Life HQ)
               </span>
               <input
                 type="checkbox"

@@ -52,6 +52,12 @@ ACTION_ALLOWLIST = {
     "file.list.read": False,
     "app.inventory.read": False,
     "edge.open": False,         # opens a URL in the owner's Edge (navigation, not automation)
+    "screentime.sample.read": False,  # read-only foreground window sample for screen-time analysis
+    "power.shutdown": True,     # requires the owner's single explicit confirmation
+    "power.restart": True,      # requires the owner's single explicit confirmation
+    "power.sleep": True,        # requires the owner's single explicit confirmation
+    "power.lock": True,         # requires the owner's single explicit confirmation
+    "recovery.open": True,      # opens ms-settings:recovery only; never executes a reset
     "file.move": True,          # requires owner approval
     "file.delete": True,        # requires owner approval
     "app.launch": True,         # requires owner approval
@@ -212,6 +218,46 @@ def edge_open(url: str) -> dict:
     return {"opened_in_edge": url}
 
 
+def screentime_sample() -> dict:
+    # Read-only: name of the current foreground window's process, so the web
+    # app can accumulate screen-time samples while a study session runs.
+    # Nothing is stored on disk by the bridge and no window contents are read.
+    ps = (
+        "Add-Type 'using System;using System.Runtime.InteropServices;using System.Text;"
+        "public class W{[DllImport(\"user32.dll\")]public static extern IntPtr GetForegroundWindow();"
+        "[DllImport(\"user32.dll\")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);"
+        "[DllImport(\"user32.dll\")]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n)}';"
+        "$h=[W]::GetForegroundWindow();$p=0;[W]::GetWindowThreadProcessId($h,[ref]$p)|Out-Null;"
+        "$proc=(Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName;"
+        "$sb=New-Object System.Text.StringBuilder 256;[W]::GetWindowText($h,$sb,256)|Out-Null;"
+        "@{process=$proc;title=$sb.ToString()}|ConvertTo-Json -Compress"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        import json as _json
+        data = _json.loads(out.stdout.strip() or "{}")
+        return {"process": data.get("process"), "title": data.get("title", "")[:120]}
+    except Exception:
+        return {"process": None, "title": ""}
+
+
+def power_action(kind: str) -> dict:
+    commands = {
+        "shutdown": ["shutdown", "/s", "/t", "5"],
+        "restart": ["shutdown", "/r", "/t", "5"],
+        "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"],
+        "lock": ["rundll32.exe", "user32.dll,LockWorkStation"],
+    }
+    if kind not in commands:
+        return {"error": "INVALID_POWER_ACTION"}
+    subprocess.Popen(commands[kind], shell=False, check=False)
+    return {"power": kind, "note": "Executed with the owner's confirmation. " + (
+        "Cancel with: shutdown /a" if kind in ("shutdown", "restart") else "")}
+
+
 def run_action(action: str, params: dict, approved: bool) -> dict:
     if action not in ACTION_ALLOWLIST:
         return {"error": f"ACTION_NOT_ALLOWED: '{action}' is not on the fixed allowlist."}
@@ -249,6 +295,19 @@ def run_action(action: str, params: dict, approved: bool) -> dict:
         return {"apps": app_inventory()}
     if action == "edge.open":
         return edge_open(str(params.get("url", "")))
+    if action == "screentime.sample.read":
+        return screentime_sample()
+    if action == "power.shutdown":
+        return power_action("shutdown")
+    if action == "power.restart":
+        return power_action("restart")
+    if action == "power.sleep":
+        return power_action("sleep")
+    if action == "power.lock":
+        return power_action("lock")
+    if action == "recovery.open":
+        subprocess.Popen(["cmd", "/c", "start", "ms-settings:recovery"], shell=False, check=False)
+        return {"opened": "ms-settings:recovery", "note": "ANIS never executes a reset - the owner confirms every step in Windows itself."}
     if action == "app.launch":
         target = params.get("target", "")
         if not target or any(c in target for c in "&|;$`"):

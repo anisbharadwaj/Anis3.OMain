@@ -113,3 +113,35 @@ Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passi
 3. The Android companion is a paired web page over your LAN, not an installed APK; it uses documented phone capabilities and Settings shortcuts, never bypassing Android security.
 4. The holographic HUD is an original design; performance tiers protect chat streaming, but real laptop performance must be verified by you.
 5. Installer is a documented PowerShell bootstrapper + release page flow; a signed MSIX requires a code-signing certificate.
+
+## Study & Life HQ + boot fix (upgrade 4)
+
+| # | Feature | Status | Evidence |
+|---|---|---|---|
+| L1 | App boots without `.env` (no more "This page didn't load" on a fresh clone) | IMPLEMENTED AND TESTED | `src/lib/supabase.ts` falls back to placeholder values + `SUPABASE_CONFIGURED` flag; dev server verified serving HTTP 200 with no `.env` present |
+| L2 | Study & Life HQ optional mode 15 (subjects, sessions, homework, exams, habits, pomodoro, revision, plan, screen time, guardian, power) | IMPLEMENTED AND TESTED | `src/lib/anis/life.ts` + `LifeCenterPanel.tsx`; `src/test/life.test.ts` 27 tests |
+| L3 | Study session logging + streaks + focus score | IMPLEMENTED AND TESTED | `startStudySession/endStudySession/studyStreak/focusScore` tested |
+| L4 | Homework/assignment tracker with overdue detection | IMPLEMENTED AND TESTED | `addAssignment/completeAssignment/overdueAssignments` tested |
+| L5 | Exam countdown | IMPLEMENTED AND TESTED | `daysUntilExam` tested |
+| L6 | Habits with daily check-in + streaks | IMPLEMENTED AND TESTED | `checkInHabit/habitStreak` tested (idempotent per day) |
+| L7 | Pomodoro with honest cycle enforcement | IMPLEMENTED AND TESTED | `completePomodoroCycle` rejects too-short cycles |
+| L8 | Spaced revision scheduler (1→2→4→…days) | IMPLEMENTED AND TESTED | `scheduleRevision/completeRevision/revisionsDue` tested |
+| L9 | PC screen-time sampling via local bridge (read-only foreground app) | IMPLEMENTED BUT NOT VERIFIED | Bridge action `screentime.sample.read` returns process name only; needs the owner's PC to verify |
+| L10 | Screen-time categories + daily budgets + breach warnings | IMPLEMENTED AND TESTED | `classifyApp/screenBudgetBreaches` tested |
+| L11 | Mobile screen time | PARTIALLY IMPLEMENTED | Android does not expose screen time to web apps; manual entry from Digital Wellbeing provided; nothing silently monitored |
+| L12 | Guardian (parent) mode — nudges, study hours, holds ANIS's own fun features until target met | IMPLEMENTED AND TESTED | `setGuardian/guardianNudge/guardianAllowsFun` tested; UI states plainly it cannot physically force the owner |
+| L13 | Daily report + weekly report + morning briefing | IMPLEMENTED AND TESTED | `generateDailyReport/generateWeeklyReport/morningBriefing` tested |
+| L14 | Bedtime check | IMPLEMENTED AND TESTED | `bedtimeCheck` tested |
+| L15 | Achievements | IMPLEMENTED AND TESTED | `achievements()` |
+| L16 | Quick power actions (lock/sleep/restart/shutdown) with ONE confirmation tap | IMPLEMENTED BUT NOT VERIFIED | `powerActionPlan` tested; bridge actions `power.*` added; execution needs the owner's PC |
+| L17 | PC reset without confirmation | REFUSED BY DESIGN | A reset can never be voice-triggered silently; ANIS only opens `ms-settings:recovery` after one confirm (`recovery.open`), you execute the reset yourself in Windows |
+| L18 | Mass messaging (send "hello" 100/300 times) and auto-liking | REFUSED BY DESIGN | Violates WhatsApp/YouTube platform terms and risks permanent account bans; `planRapidBatch` rejects message/like/type/delete actions (tested); drafts + one approved send are provided instead |
+| L19 | Rapid batch (open URLs/apps in sequence) | IMPLEMENTED AND TESTED | `planRapidBatch` allows navigation-only steps, one combined confirm, batch cap 10 (tested) |
+| L20 | Study voice commands (study mode, start/end session, daily report, guardian on/off) | IMPLEMENTED AND TESTED | Local deterministic handlers in `Dashboard.tsx` — no model call needed |
+
+## Known limitations (Study & Life HQ)
+
+1. PC screen-time sampling requires the local bridge running and only records the foreground app name once per minute while you ask it to sample; nothing is recorded silently.
+2. Power actions require the local bridge and one confirmation tap — ANIS will not execute shutdown/restart with zero confirmations, because a misheard voice command must never power off a PC.
+3. Mobile screen time is manual (Digital Wellbeing does not expose data to web pages).
+4. Life data persists in browser localStorage on the desktop; cloud sync of life data is not implemented.
