@@ -1,0 +1,224 @@
+export type AnisMode =
+  | "assistant"
+  | "studio"
+  | "video"
+  | "pc"
+  | "research"
+  | "dev"
+  | "productivity"
+  | "social"
+  | "settings";
+
+export type CoreStatus = "ONLINE" | "LISTENING" | "THINKING" | "SPEAKING" | "STOPPED";
+export type AnisFaceStyle = "orb" | "wireglobe" | "particle" | "reactor" | "prism" | "aurora";
+export type AnisMood =
+  | "idle"
+  | "listening"
+  | "thinking"
+  | "speaking"
+  | "happy"
+  | "warning"
+  | "success"
+  | "executing"
+  | "paused"
+  | "error";
+export type PermissionTier = "OBSERVE" | "ASSIST" | "EXECUTE";
+export type VoiceProfile = "cute" | "warm" | "energetic" | "friendly" | "calm" | "professional";
+export type LayoutDensity = "compact" | "normal" | "expanded";
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+}
+
+export interface AnisTask {
+  id: string;
+  title: string;
+  completed: boolean;
+  assignedAgent?: string;
+  priority?: "low" | "normal" | "high";
+  createdAt: string;
+}
+
+export interface AnisNote {
+  id: string;
+  kind: "studio" | "research";
+  title: string;
+  body: string;
+  updatedAt: string;
+}
+
+export interface ActivityEntry {
+  id: string;
+  text: string;
+  timestamp: string;
+}
+
+export interface VideoScene {
+  id: string;
+  title: string;
+  durationSec: number;
+  narration: string;
+  visualCue: string;
+}
+
+export interface ApprovalItem {
+  id: string;
+  title: string;
+  target: string;
+  action: string;
+  risk: "low" | "medium" | "high";
+  reversible: boolean;
+  status: "pending" | "approved" | "rejected";
+  createdAt: string;
+}
+
+export interface SocialDraft {
+  id: string;
+  platform: "Instagram" | "YouTube" | "X" | "LinkedIn";
+  aspect: "9:16" | "16:9" | "1:1";
+  title: string;
+  caption: string;
+  status: "draft" | "awaiting_approval" | "ready";
+  createdAt: string;
+}
+
+export interface HabitItem {
+  id: string;
+  name: string;
+  streak: number;
+  doneToday: boolean;
+}
+
+export interface AnisSettings {
+  speakReplies: boolean;
+  speechRate: number;
+  speechPitch: number;
+  voiceName: string;
+  pinchSensitivity: number;
+  faceStyle: AnisFaceStyle;
+  voiceProfile: VoiceProfile;
+  language: string;
+  permissionTier: PermissionTier;
+  doubleClapWake: boolean;
+  liveCaptions: boolean;
+  density: LayoutDensity;
+  reducedMotion: boolean;
+}
+
+export const STORAGE_KEYS = {
+  messages: "anis3_messages_v1",
+  tasks: "anis3_tasks_v1",
+  notes: "anis3_notes_v1",
+  activity: "anis3_activity_v1",
+  settings: "anis3_settings_v1",
+  scenes: "anis3_video_scenes_v1",
+  approvals: "anis3_approvals_v1",
+  social: "anis3_social_drafts_v1",
+  habits: "anis3_habits_v1",
+} as const;
+
+export const DEFAULT_SETTINGS: AnisSettings = {
+  speakReplies: true,
+  speechRate: 1.05,
+  speechPitch: 1,
+  voiceName: "",
+  pinchSensitivity: 0.55,
+  faceStyle: "orb",
+  voiceProfile: "friendly",
+  language: "en-US",
+  permissionTier: "ASSIST",
+  doubleClapWake: false,
+  liveCaptions: true,
+  density: "normal",
+  reducedMotion: false,
+};
+
+export const VOICE_PROFILE_PRESETS: Record<VoiceProfile, { label: string; rate: number; pitch: number }> = {
+  cute: { label: "Cute", rate: 1.08, pitch: 1.22 },
+  warm: { label: "Warm", rate: 0.96, pitch: 0.94 },
+  energetic: { label: "Energetic", rate: 1.18, pitch: 1.12 },
+  friendly: { label: "Friendly", rate: 1.05, pitch: 1.04 },
+  calm: { label: "Calm", rate: 0.9, pitch: 0.92 },
+  professional: { label: "Professional", rate: 1.0, pitch: 0.98 },
+};
+
+export function buildSrtFromScenes(scenes: VideoScene[]): string {
+  let cursor = 0;
+  const fmt = (sec: number) => {
+    const hrs = Math.floor(sec / 3600);
+    const mins = Math.floor((sec % 3600) / 60);
+    const secs = Math.floor(sec % 60);
+    return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")},000`;
+  };
+  return scenes
+    .map((s, idx) => {
+      const start = cursor;
+      const end = cursor + Math.max(1, Math.round(s.durationSec));
+      cursor = end;
+      return `${idx + 1}\n${fmt(start)} --> ${fmt(end)}\n${s.narration.trim() || s.title}\n`;
+    })
+    .join("\n");
+}
+
+export function downloadTextFile(filename: string, content: string, mime = "text/plain;charset=utf-8"): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export const INITIAL_GREETING: ChatMessage = {
+  id: "anis-greeting",
+  role: "assistant",
+  content: "Hello, I'm ANIS. How can I assist you today?",
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
+export function makeId(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function loadFromStorage<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveToStorage<T>(key: string, value: T): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota failures
+  }
+}
+
+export function extractTaskCommand(text: string): string | null {
+  const match = text.trim().match(/^(?:add\s+task|task|remind\s+me\s+to)\s*[:,-]?\s+(.+)$/i);
+  const extracted = match?.[1]?.trim();
+  return extracted && extracted.length > 0 ? extracted : null;
+}
+
+export function downloadJsonFile(filename: string, data: unknown): void {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
