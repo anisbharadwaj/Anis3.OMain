@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   connectionHealth,
   deviceIsTrusted,
@@ -25,6 +25,20 @@ function CompanionPage() {
   const [error, setError] = useState<string | null>(null);
   const [instruction, setInstruction] = useState("");
   const [sent, setSent] = useState<string | null>(null);
+
+  // QR pairing: the desktop QR encodes ?code=NNNNNN — prefill and pair once.
+  useEffect(() => {
+    const fromQr = new URLSearchParams(window.location.search).get("code");
+    if (!fromQr) return;
+    setCode(fromQr);
+    const d = submitPairingCode(fromQr, "Android phone (QR)");
+    if (d) {
+      setDevice(d);
+      setError(
+        "Pairing request sent. Confirm this device on the desktop (PC Control → Companion).",
+      );
+    }
+  }, []);
 
   const tasks = useMemo(() => taskLedger.all().slice(0, 10), [device, sent]);
 
