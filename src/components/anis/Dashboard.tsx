@@ -62,6 +62,7 @@ import { TravelPanel } from "@/components/anis/panels/TravelPanel";
 import { NewsPanel } from "@/components/anis/panels/NewsPanel";
 import { LifeCenterPanel } from "@/components/anis/panels/LifeCenterPanel";
 import { ToolboxPanel } from "@/components/anis/panels/ToolboxPanel";
+import { FocusPanel } from "@/components/anis/panels/FocusPanel";
 import { CompanionPanel } from "@/components/anis/panels/CompanionPanel";
 import { HolographicHUD } from "@/components/anis/hud/HolographicHUD";
 import { cloudLoad, cloudSave } from "@/lib/cloud-sync";
@@ -345,6 +346,16 @@ export function Dashboard() {
         setSettings((s) => ({ ...s, optionalModesEnabled: true }));
         setMode("toolbox");
         logAction("Toolbox opened by command");
+        return;
+      }
+      if (
+        /(open |show |start )?(focus guardian|focus mode|focus timer|pomodoro)|study timer on|force me to study/.test(
+          lower,
+        )
+      ) {
+        setSettings((s) => ({ ...s, optionalModesEnabled: true }));
+        setMode("focus");
+        logAction("Focus Guardian opened by command");
         return;
       }
       if (/(open |show |activate )?(study|life) (mode|hq|center)|study mode on/.test(lower)) {
@@ -1064,6 +1075,8 @@ export function Dashboard() {
             {mode === "study" && <LifeCenterPanel />}
 
             {mode === "toolbox" && <ToolboxPanel />}
+
+            {mode === "focus" && <FocusPanel />}
 
             {!dockVisible && mode !== "settings" && (
               <div className="hud-card flex min-h-[320px] flex-col p-3">

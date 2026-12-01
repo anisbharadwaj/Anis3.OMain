@@ -190,6 +190,23 @@ export function SettingsSecurityPanel({
       <p className="text-right text-[10px] text-muted-foreground/60">
         ANIS 3.0 · v{ANIS_APP_VERSION}
       </p>
+      <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-2.5 text-[11px]">
+        <div className="font-mono font-bold text-cyan-300">
+          SELF-CHECK — RUNNING VERSION: {ANIS_APP_VERSION}
+        </div>
+        <p className="mt-0.5 text-muted-foreground">
+          The current release is <strong>v3.2.0</strong>. If the version above is older, or the "API
+          Keys &amp; Doctor" tab below is missing, this laptop is running stale code. Fix in
+          PowerShell:
+        </p>
+        <pre className="mt-1 overflow-x-auto rounded bg-black/40 p-2 font-mono text-[10px] text-slate-300">
+          {"cd <your-Anis3 folder> ; git pull ; npm install ; npm run dev -- --host --port 8080"}
+        </pre>
+        <p className="mt-1 text-[10px] text-amber-300/90">
+          Vite reads .env only at startup — after pulling, fully stop the server (Ctrl+C) and start
+          it again, then hard-refresh the browser (Ctrl+Shift+R).
+        </p>
+      </div>
       {/* Tabs */}
       <div className="flex flex-wrap gap-1">
         {TABS.map((t) => (

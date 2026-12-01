@@ -16,7 +16,8 @@ export type AnisMode =
   | "travel"
   | "news"
   | "study"
-  | "toolbox";
+  | "toolbox"
+  | "focus";
 
 /** Optional modes 10–12 are hidden unless the owner enables them. */
 export const BASE_MODES: AnisMode[] = [
@@ -39,6 +40,7 @@ export const OPTIONAL_MODES: Array<{ id: AnisMode; label: string }> = [
   { id: "news", label: "14. Daily Briefing" },
   { id: "study", label: "15. Study & Life HQ" },
   { id: "toolbox", label: "16. Toolbox" },
+  { id: "focus", label: "17. Focus Guardian" },
 ];
 
 export function modesFor(optionalEnabled: boolean): AnisMode[] {
@@ -306,7 +308,7 @@ export const INITIAL_GREETING: ChatMessage = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
-export const ANIS_APP_VERSION = "3.1.0";
+export const ANIS_APP_VERSION = "3.2.0";
 
 // Time-of-day greeting, composed client-side after mount (never during SSR
 // render, so hydration never mismatches). Includes the day-plan briefing
