@@ -1,5 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import {
+  Bot,
+  Database,
+  Workflow,
   Accessibility,
   Aperture,
   AudioWaveform,
@@ -13,12 +16,14 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type { AnisMode } from "@/lib/anis-store";
+import { OPTIONAL_MODES } from "@/lib/anis-store";
 import type { SystemTelemetry } from "@/lib/anis-telemetry";
 import { CoreHologramPreview } from "./MiniHologramAndGlobe";
 
 interface SystemSidebarProps {
   telemetry: SystemTelemetry;
   mode: AnisMode;
+  optionalModesEnabled: boolean;
   onSelectMode: (mode: AnisMode) => void;
   onExportData: () => void;
 }
@@ -33,7 +38,15 @@ function RadialGauge({ value, label, unit }: { value: number; label: string; uni
     <div className="flex flex-col items-center gap-1">
       <div className="relative h-12 w-12">
         <svg viewBox="0 0 48 48" className="h-12 w-12 -rotate-90">
-          <circle cx="24" cy="24" r={r} fill="none" stroke="currentColor" strokeWidth="3" className="text-secondary" />
+          <circle
+            cx="24"
+            cy="24"
+            r={r}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            className="text-secondary"
+          />
           <circle
             cx="24"
             cy="24"
@@ -58,18 +71,86 @@ function RadialGauge({ value, label, unit }: { value: number; label: string; uni
 }
 
 const MODES: Array<{ id: AnisMode; label: string; desc: string; icon: typeof AudioWaveform }> = [
-  { id: "assistant", label: "1. Assistant & Voice", desc: "Chat, voice & everyday commands", icon: AudioWaveform },
-  { id: "studio", label: "2. AI Studio", desc: "Creative briefs, concepts & audio", icon: Aperture },
-  { id: "video", label: "3. Video Studio", desc: "Storyboard, timeline & SRT captions", icon: Film },
+  {
+    id: "assistant",
+    label: "1. Assistant & Voice",
+    desc: "Chat, voice & everyday commands",
+    icon: AudioWaveform,
+  },
+  {
+    id: "studio",
+    label: "2. AI Studio",
+    desc: "Creative briefs, concepts & audio",
+    icon: Aperture,
+  },
+  {
+    id: "video",
+    label: "3. Video Studio",
+    desc: "Storyboard, timeline & SRT captions",
+    icon: Film,
+  },
   { id: "pc", label: "4. PC Control", desc: "Camera, 10 gestures & STOP", icon: Monitor },
-  { id: "research", label: "5. Professor Mode", desc: "Tutor, math, flashcards & notes", icon: BookOpen },
-  { id: "dev", label: "6. Developer Lab", desc: "Diagnostics & honest capability status", icon: Code2 },
-  { id: "productivity", label: "7. Productivity & Agents", desc: "20 agents, Pomodoro & habits", icon: ListChecks },
-  { id: "social", label: "8. Social & Comms", desc: "Drafts, previews & post approval", icon: Share2 },
-  { id: "settings", label: "9. System & Security", desc: "Approvals, faces, voice & doctor", icon: SlidersHorizontal },
+  {
+    id: "research",
+    label: "5. Professor Mode",
+    desc: "Tutor, math, flashcards & notes",
+    icon: BookOpen,
+  },
+  {
+    id: "dev",
+    label: "6. Developer Lab",
+    desc: "Diagnostics & honest capability status",
+    icon: Code2,
+  },
+  {
+    id: "productivity",
+    label: "7. Productivity & Agents",
+    desc: "20 agents, Pomodoro & habits",
+    icon: ListChecks,
+  },
+  {
+    id: "social",
+    label: "8. Social & Comms",
+    desc: "Drafts, previews & post approval",
+    icon: Share2,
+  },
+  {
+    id: "settings",
+    label: "9. System & Security",
+    desc: "Approvals, faces, voice & doctor",
+    icon: SlidersHorizontal,
+  },
 ];
 
-export function SystemSidebar({ telemetry, mode, onSelectMode, onExportData }: SystemSidebarProps) {
+const OPTIONAL_ICONS: Record<string, typeof Bot> = {
+  hq: Bot,
+  vault: Database,
+  automation: Workflow,
+};
+
+export function SystemSidebar({
+  telemetry,
+  mode,
+  optionalModesEnabled,
+  onSelectMode,
+  onExportData,
+}: SystemSidebarProps) {
+  const visibleModes = [
+    ...MODES,
+    ...(optionalModesEnabled
+      ? OPTIONAL_MODES.map((m) => ({
+          id: m.id,
+          label: m.label,
+          desc:
+            m.id === "hq"
+              ? "10 leaders · 100 workers · live job queue"
+              : m.id === "vault"
+                ? "Search task memory, artifacts & notes"
+                : "Owner-approved automation sequences",
+          icon: OPTIONAL_ICONS[m.id] ?? Bot,
+        }))
+      : []),
+  ];
   return (
     <aside className="flex flex-col gap-3">
       <section className="hud-card p-3.5">
@@ -114,9 +195,12 @@ export function SystemSidebar({ telemetry, mode, onSelectMode, onExportData }: S
       </section>
 
       <section className="hud-card flex flex-1 flex-col p-3.5">
-        <div className="hud-label mb-2">9 OPERATING MODES</div>
-        <nav className="hud-scroll flex max-h-[340px] flex-col gap-1 overflow-y-auto pr-0.5" aria-label="ANIS modes">
-          {MODES.map((item) => {
+        <div className="hud-label mb-2">{visibleModes.length} OPERATING MODES</div>
+        <nav
+          className="hud-scroll flex max-h-[340px] flex-col gap-1 overflow-y-auto pr-0.5"
+          aria-label="ANIS modes"
+        >
+          {visibleModes.map((item) => {
             const Icon = item.icon;
             const active = mode === item.id;
             return (
@@ -130,10 +214,14 @@ export function SystemSidebar({ telemetry, mode, onSelectMode, onExportData }: S
                     : "border border-transparent text-foreground/85 hover:bg-secondary/60"
                 }`}
               >
-                <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${active ? "text-primary" : "text-muted-foreground"}`} />
+                <Icon
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${active ? "text-primary" : "text-muted-foreground"}`}
+                />
                 <span className="min-w-0">
                   <span className="block truncate text-xs font-medium">{item.label}</span>
-                  <span className="block truncate text-[10px] text-muted-foreground">{item.desc}</span>
+                  <span className="block truncate text-[10px] text-muted-foreground">
+                    {item.desc}
+                  </span>
                 </span>
               </button>
             );

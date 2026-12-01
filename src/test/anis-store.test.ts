@@ -34,8 +34,20 @@ describe("ANIS 3.0 Master Prompt capabilities", () => {
 
   it("builds valid sequential SRT captions from video scenes", () => {
     const srt = buildSrtFromScenes([
-      { id: "1", title: "Hook", durationSec: 5, narration: "Welcome to ANIS.", visualCue: "Orb close-up" },
-      { id: "2", title: "Demo", durationSec: 10, narration: "Control 20 agents.", visualCue: "HUD overview" },
+      {
+        id: "1",
+        title: "Hook",
+        durationSec: 5,
+        narration: "Welcome to ANIS.",
+        visualCue: "Orb close-up",
+      },
+      {
+        id: "2",
+        title: "Demo",
+        durationSec: 10,
+        narration: "Control 20 agents.",
+        visualCue: "HUD overview",
+      },
     ]);
     expect(srt).toContain("00:00:00,000 --> 00:00:05,000\nWelcome to ANIS.");
     expect(srt).toContain("00:00:05,000 --> 00:00:15,000\nControl 20 agents.");

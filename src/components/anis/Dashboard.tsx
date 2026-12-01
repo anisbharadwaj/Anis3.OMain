@@ -48,7 +48,15 @@ import { SettingsSecurityPanel } from "@/components/anis/SettingsSecurityPanel";
 import { CommandPaletteDialog } from "@/components/anis/CommandPaletteDialog";
 import { IntroSequence } from "@/components/anis/IntroSequence";
 import { EyeLockGate } from "@/components/anis/EyeLockGate";
+import {
+  AgentHeadquartersPanel,
+  AutomationWorkshopPanel,
+  KnowledgeVaultPanel,
+} from "@/components/anis/panels/WorkforcePanels";
 import { cloudLoad, cloudSave } from "@/lib/cloud-sync";
+import { createClapDetector, type ClapDetector } from "@/lib/clap-detect";
+import { anisLedger, anisOrchestrator, recoverInterruptedTasks } from "@/lib/anis/runtime";
+import { modesFor } from "@/lib/anis-store";
 
 export const MODE_ORDER: AnisMode[] = [
   "assistant",
@@ -76,12 +84,18 @@ interface SpeechRecognitionLike {
 const CHAT_WIDTHS = [340, 400, 460] as const;
 const CHAT_WIDTH_KEY = "anis3_chat_width_v1";
 
-function useLayoutProfile(): { profile: string; overflowX: boolean; dpr: number; viewport: string } {
+function useLayoutProfile(): {
+  profile: string;
+  overflowX: boolean;
+  dpr: number;
+  viewport: string;
+} {
   const [info, setInfo] = useState({ profile: "normal", overflowX: false, dpr: 1, viewport: "" });
   useEffect(() => {
     const measure = () => {
       const w = window.innerWidth;
-      const profile = w <= 768 ? "compact" : w <= 1100 ? "narrow" : w <= 1600 ? "normal" : "expanded";
+      const profile =
+        w <= 768 ? "compact" : w <= 1100 ? "narrow" : w <= 1600 ? "normal" : "expanded";
       const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
       setInfo({
         profile,
@@ -121,7 +135,11 @@ export function Dashboard() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [introDone, setIntroDone] = useState(false);
+  // The owner disabled the boot intro: it only plays when both intro flags are
+  // explicitly re-enabled in settings, and never on first paint otherwise.
+  const [introDone, setIntroDone] = useState(
+    () => !(DEFAULT_SETTINGS.introEnabled && DEFAULT_SETTINGS.showIntro),
+  );
   const [eyeLockOpen, setEyeLockOpen] = useState(false);
   const [settingsUnlocked, setSettingsUnlocked] = useState(false);
   const [chatOpen, setChatOpen] = useState(true);
@@ -130,6 +148,8 @@ export function Dashboard() {
 
   const abortRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const clapRef = useRef<ClapDetector | null>(null);
+  const toggleVoiceRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     (async () => {
@@ -157,6 +177,26 @@ export function Dashboard() {
       setChatWidthIdx(loadFromStorage<number>(CHAT_WIDTH_KEY, 0));
       setHydrated(true);
     })();
+
+    // Task ledger recovery: detect tasks whose worker was lost to a refresh
+    // or restart and surface them instead of silently dropping them.
+    const recovered = recoverInterruptedTasks();
+    if (recovered > 0) {
+      setActivity((prev) =>
+        [
+          {
+            id: makeId("act"),
+            text: `Recovered ${recovered} interrupted task(s) from the ledger — review them in Knowledge Vault.`,
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+          ...prev,
+        ].slice(0, 40),
+      );
+    }
+    return () => {
+      anisOrchestrator.cancelAll();
+      clapRef.current?.stop();
+    };
   }, []);
 
   const persist = useCallback(
@@ -168,15 +208,33 @@ export function Dashboard() {
     [hydrated],
   );
 
-  useEffect(() => { persist("messages", messages); }, [persist, messages]);
-  useEffect(() => { persist("tasks", tasks); }, [persist, tasks]);
-  useEffect(() => { persist("notes", notes); }, [persist, notes]);
-  useEffect(() => { persist("activity", activity); }, [persist, activity]);
-  useEffect(() => { persist("settings", settings); }, [persist, settings]);
-  useEffect(() => { persist("scenes", scenes); }, [persist, scenes]);
-  useEffect(() => { persist("approvals", approvals); }, [persist, approvals]);
-  useEffect(() => { persist("social", socialDrafts); }, [persist, socialDrafts]);
-  useEffect(() => { persist("habits", habits); }, [persist, habits]);
+  useEffect(() => {
+    persist("messages", messages);
+  }, [persist, messages]);
+  useEffect(() => {
+    persist("tasks", tasks);
+  }, [persist, tasks]);
+  useEffect(() => {
+    persist("notes", notes);
+  }, [persist, notes]);
+  useEffect(() => {
+    persist("activity", activity);
+  }, [persist, activity]);
+  useEffect(() => {
+    persist("settings", settings);
+  }, [persist, settings]);
+  useEffect(() => {
+    persist("scenes", scenes);
+  }, [persist, scenes]);
+  useEffect(() => {
+    persist("approvals", approvals);
+  }, [persist, approvals]);
+  useEffect(() => {
+    persist("social", socialDrafts);
+  }, [persist, socialDrafts]);
+  useEffect(() => {
+    persist("habits", habits);
+  }, [persist, habits]);
   useEffect(() => {
     if (hydrated) saveToStorage(CHAT_WIDTH_KEY, chatWidthIdx);
   }, [hydrated, chatWidthIdx]);
@@ -188,7 +246,8 @@ export function Dashboard() {
 
   const speakText = useCallback(
     (text: string) => {
-      if (!settings.speakReplies || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      if (!settings.speakReplies || typeof window === "undefined" || !("speechSynthesis" in window))
+        return;
       window.speechSynthesis.cancel();
       const clean = text.replace(/[#*_`]/g, "").slice(0, 700);
       const utter = new SpeechSynthesisUtterance(clean);
@@ -204,7 +263,13 @@ export function Dashboard() {
       utter.onerror = () => setStatus("ONLINE");
       window.speechSynthesis.speak(utter);
     },
-    [settings.language, settings.speakReplies, settings.speechPitch, settings.speechRate, settings.voiceName],
+    [
+      settings.language,
+      settings.speakReplies,
+      settings.speechPitch,
+      settings.speechRate,
+      settings.voiceName,
+    ],
   );
 
   const handleAddTask = useCallback(
@@ -250,11 +315,15 @@ export function Dashboard() {
         createdAt: new Date().toISOString(),
       };
 
-      const historyPayload = [...messages, userMsg].slice(-20).map((m) => ({ role: m.role, content: m.content }));
+      const historyPayload = [...messages, userMsg]
+        .slice(-20)
+        .map((m) => ({ role: m.role, content: m.content }));
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
       setIsStreaming(true);
       setStatus("THINKING");
-      logAction(agentName ? `${agentName}: ${text.slice(0, 30)}` : `Asked ANIS: ${text.slice(0, 36)}`);
+      logAction(
+        agentName ? `${agentName}: ${text.slice(0, 30)}` : `Asked ANIS: ${text.slice(0, 36)}`,
+      );
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -301,7 +370,10 @@ export function Dashboard() {
                 );
               }
             } catch (parseErr) {
-              if (parseErr instanceof Error && parseErr.message !== "Unexpected end of JSON input") {
+              if (
+                parseErr instanceof Error &&
+                parseErr.message !== "Unexpected end of JSON input"
+              ) {
                 throw parseErr;
               }
             }
@@ -321,7 +393,9 @@ export function Dashboard() {
         }
         const msg = err instanceof Error ? err.message : "Could not reach Gemini Brain.";
         setMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, content: `Unable to reply: ${msg}` } : m)),
+          prev.map((m) =>
+            m.id === assistantId ? { ...m, content: `Unable to reply: ${msg}` } : m,
+          ),
         );
         setStatus("ONLINE");
         toast.error(msg);
@@ -351,7 +425,9 @@ export function Dashboard() {
         createdAt: new Date().toISOString(),
       };
       setApprovals((prev) => [item, ...prev]);
-      setSocialDrafts((prev) => prev.map((d) => (d.id === draft.id ? { ...d, status: "awaiting_approval" } : d)));
+      setSocialDrafts((prev) =>
+        prev.map((d) => (d.id === draft.id ? { ...d, status: "awaiting_approval" } : d)),
+      );
       logAction(`Queued approval for ${draft.platform} post`);
       toast.info("Sent to Central Approval Inbox (Mode 9).");
     },
@@ -365,7 +441,9 @@ export function Dashboard() {
       if (targetItem?.target.startsWith("social:")) {
         const draftId = targetItem.target.slice(7);
         setSocialDrafts((prev) =>
-          prev.map((d) => (d.id === draftId ? { ...d, status: decision === "approved" ? "ready" : "draft" } : d)),
+          prev.map((d) =>
+            d.id === draftId ? { ...d, status: decision === "approved" ? "ready" : "draft" } : d,
+          ),
         );
       }
       logAction(`${decision === "approved" ? "Approved" : "Rejected"}: ${targetItem?.title ?? id}`);
@@ -397,8 +475,14 @@ export function Dashboard() {
     }
     setGesturesActive(false);
     setIsStreaming(false);
+    abortRef.current?.abort();
+    const cancelled = anisOrchestrator.cancelAll();
     setStatus("STOPPED");
-    logAction("Emergency STOP triggered");
+    logAction(
+      cancelled > 0
+        ? `Emergency STOP triggered — ${cancelled} queued job(s) cancelled`
+        : "Emergency STOP triggered",
+    );
     toast.error("Emergency STOP: voice, gestures, and AI output halted.");
   }, [logAction]);
 
@@ -429,12 +513,13 @@ export function Dashboard() {
       setStatus("ONLINE");
       return;
     }
-    const SpeechRec = (
-      window as unknown as {
-        SpeechRecognition?: new () => SpeechRecognitionLike;
-        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-      }
-    ).SpeechRecognition ??
+    const SpeechRec =
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => SpeechRecognitionLike;
+          webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+        }
+      ).SpeechRecognition ??
       (
         window as unknown as {
           webkitSpeechRecognition?: new () => SpeechRecognitionLike;
@@ -468,15 +553,44 @@ export function Dashboard() {
     rec.start();
   }, [handleSendMessage, logAction, settings.language, status]);
 
+  toggleVoiceRef.current = handleToggleVoice;
+
+  // Two-clap wake: the owner claps twice to toggle voice listening. The mic
+  // is opened only while this setting is enabled and analysis is on-device.
+  useEffect(() => {
+    if (!settings.doubleClapWake || typeof window === "undefined") {
+      clapRef.current?.stop();
+      clapRef.current = null;
+      return;
+    }
+    const detector = createClapDetector({
+      onDoubleClap: () => {
+        logAction("Two-clap detected — toggling voice");
+        toggleVoiceRef.current();
+      },
+    });
+    if (!detector) return;
+    clapRef.current = detector;
+    void detector.start().then((ok) => {
+      if (!ok) logAction("Two-clap wake unavailable (microphone permission denied)");
+    });
+    return () => {
+      detector.stop();
+      clapRef.current = null;
+    };
+  }, [logAction, settings.doubleClapWake]);
+
   const handleSwipeMode = useCallback(
     (dir: "prev" | "next") => {
+      const order = modesFor(settings.optionalModes);
       setMode((cur) => {
-        const idx = MODE_ORDER.indexOf(cur);
-        const nextIdx = dir === "next" ? (idx + 1) % MODE_ORDER.length : (idx - 1 + MODE_ORDER.length) % MODE_ORDER.length;
-        return MODE_ORDER[nextIdx] ?? "assistant";
+        const idx = order.indexOf(cur);
+        const nextIdx =
+          dir === "next" ? (idx + 1) % order.length : (idx - 1 + order.length) % order.length;
+        return order[nextIdx] ?? "assistant";
       });
     },
-    [],
+    [settings.optionalModes],
   );
 
   const handleInstallClick = async () => {
@@ -491,10 +605,17 @@ export function Dashboard() {
     }
   };
 
-  const handleSaveNote = (kind: "studio" | "research", title: string, body: string, existingId?: string) => {
+  const handleSaveNote = (
+    kind: "studio" | "research",
+    title: string,
+    body: string,
+    existingId?: string,
+  ) => {
     const updatedAt = new Date().toISOString();
     if (existingId) {
-      setNotes((prev) => prev.map((n) => (n.id === existingId ? { ...n, title, body, updatedAt } : n)));
+      setNotes((prev) =>
+        prev.map((n) => (n.id === existingId ? { ...n, title, body, updatedAt } : n)),
+      );
       logAction(`Updated note: ${title}`);
     } else {
       setNotes((prev) => [{ id: makeId("note"), kind, title, body, updatedAt }, ...prev]);
@@ -546,9 +667,12 @@ export function Dashboard() {
               ? "warning"
               : "idle";
 
-  const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant" && m.content.trim().length > 0);
+  const latestAssistant = [...messages]
+    .reverse()
+    .find((m) => m.role === "assistant" && m.content.trim().length > 0);
 
-  const dockVisible = chatOpen && mode !== "settings" && layout.profile !== "compact" && layout.profile !== "narrow";
+  const dockVisible =
+    chatOpen && mode !== "settings" && layout.profile !== "compact" && layout.profile !== "narrow";
 
   const chatDock = dockVisible && (
     <aside
@@ -620,7 +744,9 @@ export function Dashboard() {
 
         <div className="mx-2 hidden items-center gap-2 font-mono text-[11px] md:flex">
           <span className="h-2 w-2 rounded-full bg-[var(--hud-online)] shadow-[0_0_8px_var(--hud-online)]" />
-          <span className="text-[var(--hud-online)]">{status === "STOPPED" ? "STOPPED" : "ONLINE"}</span>
+          <span className="text-[var(--hud-online)]">
+            {status === "STOPPED" ? "STOPPED" : "ONLINE"}
+          </span>
           <span className="text-muted-foreground">{telemetry.clock}</span>
         </div>
 
@@ -677,6 +803,7 @@ export function Dashboard() {
         <SystemSidebar
           telemetry={telemetry}
           mode={mode}
+          optionalModesEnabled={settings.optionalModes}
           onSelectMode={(next) => {
             if (next === "settings") {
               openSettingsMode();
@@ -695,7 +822,9 @@ export function Dashboard() {
               mood={orbMood}
               faceStyle={settings.faceStyle}
               reducedMotion={settings.reducedMotion}
-              liveCaption={settings.liveCaptions ? latestAssistant?.content.slice(0, 160) : undefined}
+              liveCaption={
+                settings.liveCaptions ? latestAssistant?.content.slice(0, 160) : undefined
+              }
               activeAgent={activeAgent}
               onSelectFace={(faceStyle) => {
                 setSettings((s) => ({ ...s, faceStyle }));
@@ -713,7 +842,9 @@ export function Dashboard() {
                   activity={activity}
                   onAddTask={handleAddTask}
                   onToggleTask={(id) => {
-                    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)));
+                    setTasks((prev) =>
+                      prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)),
+                    );
                     logAction("Updated task status");
                   }}
                   onDeleteTask={(id) => {
@@ -756,7 +887,9 @@ export function Dashboard() {
               <GestureControlPanel
                 active={gesturesActive}
                 pinchSensitivity={settings.pinchSensitivity}
-                onPinchSensitivityChange={(val) => setSettings((s) => ({ ...s, pinchSensitivity: val }))}
+                onPinchSensitivityChange={(val) =>
+                  setSettings((s) => ({ ...s, pinchSensitivity: val }))
+                }
                 onToggleActive={setGesturesActive}
                 onSwipeMode={handleSwipeMode}
                 onLogAction={logAction}
@@ -807,6 +940,12 @@ export function Dashboard() {
               />
             )}
 
+            {mode === "hq" && <AgentHeadquartersPanel />}
+
+            {mode === "vault" && <KnowledgeVaultPanel />}
+
+            {mode === "automation" && <AutomationWorkshopPanel />}
+
             {!dockVisible && mode !== "settings" && (
               <div className="hud-card flex min-h-[320px] flex-col p-3">
                 <ConversationCore
@@ -815,7 +954,9 @@ export function Dashboard() {
                   isStreaming={isStreaming}
                   isListening={status === "LISTENING"}
                   speakReplies={settings.speakReplies}
-                  onToggleSpeak={() => setSettings((s) => ({ ...s, speakReplies: !s.speakReplies }))}
+                  onToggleSpeak={() =>
+                    setSettings((s) => ({ ...s, speakReplies: !s.speakReplies }))
+                  }
                   onToggleVoice={handleToggleVoice}
                   onSend={(text) => void handleSendMessage(text)}
                   onClear={() => setMessages([INITIAL_GREETING])}
@@ -832,10 +973,15 @@ export function Dashboard() {
       {/* Bottom status bar */}
       <footer className="flex h-9 shrink-0 items-center gap-3 border-t border-border/70 bg-card/60 px-3 font-mono text-[10px] text-muted-foreground sm:px-4">
         <span className="text-foreground/80">
-          VOICE: {status === "LISTENING" ? "LISTENING" : status === "SPEAKING" ? "SPEAKING" : "IDLE"}
+          VOICE:{" "}
+          {status === "LISTENING" ? "LISTENING" : status === "SPEAKING" ? "SPEAKING" : "IDLE"}
         </span>
         <span className="hidden sm:inline">
-          {activeAgent ? `AGENT: ${activeAgent.toUpperCase()}` : openTasks > 0 ? `OPEN TASKS: ${openTasks}` : "AGENT: —"}
+          {activeAgent
+            ? `AGENT: ${activeAgent.toUpperCase()}`
+            : openTasks > 0
+              ? `OPEN TASKS: ${openTasks}`
+              : "AGENT: —"}
         </span>
         {pendingApprovals > 0 && (
           <span className="text-amber-400">APPROVALS PENDING: {pendingApprovals}</span>
@@ -858,17 +1004,32 @@ export function Dashboard() {
         <div className="fixed bottom-12 right-4 z-50 w-72 rounded-xl border border-border bg-popover p-3 font-mono text-[11px] text-popover-foreground shadow-2xl">
           <div className="hud-label mb-2">LAYOUT DIAGNOSTICS</div>
           <div className="space-y-1">
-            <div className="flex justify-between"><span>Viewport</span><span>{layout.viewport}</span></div>
-            <div className="flex justify-between"><span>Profile</span><span>{layout.profile}</span></div>
-            <div className="flex justify-between"><span>Pixel ratio</span><span>{layout.dpr.toFixed(2)}</span></div>
+            <div className="flex justify-between">
+              <span>Viewport</span>
+              <span>{layout.viewport}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Profile</span>
+              <span>{layout.profile}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Pixel ratio</span>
+              <span>{layout.dpr.toFixed(2)}</span>
+            </div>
             <div className="flex justify-between">
               <span>Horizontal overflow</span>
               <span className={layout.overflowX ? "text-red-400" : "text-emerald-400"}>
                 {layout.overflowX ? "DETECTED" : "NONE"}
               </span>
             </div>
-            <div className="flex justify-between"><span>Chat panel</span><span>{chatOpen ? `OPEN ${CHAT_WIDTHS[chatWidthIdx]}px` : "COLLAPSED"}</span></div>
-            <div className="flex justify-between"><span>Mode</span><span>{mode.toUpperCase()}</span></div>
+            <div className="flex justify-between">
+              <span>Chat panel</span>
+              <span>{chatOpen ? `OPEN ${CHAT_WIDTHS[chatWidthIdx]}px` : "COLLAPSED"}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Mode</span>
+              <span>{mode.toUpperCase()}</span>
+            </div>
           </div>
         </div>
       )}
@@ -883,7 +1044,12 @@ export function Dashboard() {
         onClose={() => setEyeLockOpen(false)}
       />
 
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} onChange={setSettings} />
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        settings={settings}
+        onChange={setSettings}
+      />
       <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <InstallDialog
         open={installOpen}

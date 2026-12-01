@@ -1,0 +1,68 @@
+# ANIS 3.0 — Acceptance Table
+
+Status vocabulary (mandatory, no exceptions):
+
+- `IMPLEMENTED AND TESTED` — code exists and an automated test in this repository proves the behavior.
+- `IMPLEMENTED BUT NOT VERIFIED` — code exists, but the required environment (owner's laptop, Ollama daemon, provider keys, Supabase deployment, camera/mic) was not available in the sandbox, so no live proof exists.
+- `PARTIALLY IMPLEMENTED` — some of the behavior exists; the rest is explicitly listed.
+- `NOT IMPLEMENTED` — intentionally absent in this release.
+- `BLOCKED` — cannot proceed without owner action (key creation, app install, hardware access).
+
+This table is honest by design. Nothing here claims success without evidence.
+
+## Test evidence
+
+`npm test` → **9 test files, 61 tests, all passing** (Vitest + jsdom + Testing Library).
+`npm run build` → production build succeeds (Vite + Nitro).
+`npm run lint` → all new/modified ANIS 3.0 files pass; pre-existing files retain known prettier issues (untouched, see SOURCE_AUDIT.md).
+
+| # | Requirement | Status | Evidence |
+|---|---|---|---|
+| 1 | Single ANIS identity — no 110 chat personas | IMPLEMENTED AND TESTED | `src/lib/anis/workforce.ts` exports one `ANIS_EXECUTIVE`; workers/leaders are registry data only, no UI personas; `src/test/workforce.test.ts` |
+| 2 | 10 department leaders registered | IMPLEMENTED AND TESTED | `DEPARTMENT_LEADERS.length === 10`, `src/test/workforce.test.ts` |
+| 3 | 100 specialist workers, exactly 10 per department | IMPLEMENTED AND TESTED | `ALL_WORKERS.length === 100` and per-leader grouping asserted in `src/test/workforce.test.ts` |
+| 4 | 30 legacy agent IDs preserved as aliases with a migration map | IMPLEMENTED AND TESTED | `LEGACY_ALIASES` (30 entries), `resolveLegacy`, `migrationReport` in `workforce.ts`; migration assertions in `src/test/workforce.test.ts`; human-readable map in `docs/WORKFORCE_MIGRATION_MAP.md` |
+| 5 | 160 skills with full manifests | IMPLEMENTED AND TESTED (manifests) | `ANIS_SKILLS.length === 160`, every manifest has id/name/description/schemas/permissions/timeout/risk/version asserted in `src/test/skills.test.ts` |
+| 5b | 160 skills all executable with runtime test cases | PARTIALLY IMPLEMENTED | Skill executors exist for routed skill groups (providers, ledger, orchestrator); remaining skills are declarative manifests invoked through the Orchestrator, not 160 dedicated runtime functions. Not claimed as fully executable. |
+| 6 | ProviderRouter unification (single AI path) | IMPLEMENTED AND TESTED | `src/lib/anis/providers.ts`; `/api/chat` rewritten to route through it; `src/test/providers.test.ts` covers priority chain, normalized errors, cancellation |
+| 7 | Ollama adapter (health, tags, chat, streaming, cancel) | IMPLEMENTED BUT NOT VERIFIED | `OllamaAdapter` + `src/routes/api/ollama.ts` proxy exist and are unit-tested with mocked fetch; the sandbox cannot reach the owner's `127.0.0.1:11434`, so no live generation was observed |
+| 8 | Ollama model profiles (qwen3:4b, qwen2.5:7b, llama3.2:3b) | IMPLEMENTED BUT NOT VERIFIED | Suggested profiles surfaced in `ProviderHubPanel`; no benchmark was run on the owner's laptop — no speed claims are made |
+| 9 | Gemini via gemini-brain Edge Function behind router | IMPLEMENTED BUT NOT VERIFIED | `GeminiBrainAdapter` wired into the router and tested with mocked invoke; live Edge Function deployment was not performed |
+| 10 | Lovable gateway as labelled optional provider (no hidden split) | IMPLEMENTED AND TESTED | `LovableGatewayAdapter` is one router option; the SSE meta event reports the chosen `provider/model/attempts`; `src/test/providers.test.ts` |
+| 11 | API Doctor multi-stage validation with status vocabulary | IMPLEMENTED AND TESTED | `src/lib/anis/api-doctor.ts` implements FORMAT CHECK → AUTH → MODEL ACCESS → TEST GENERATION with the required vocabulary; `src/test/api-doctor.test.ts` |
+| 12 | Provider catalog with official key links, honest price labels | IMPLEMENTED AND TESTED | `PROVIDER_CATALOG` in `api-doctor.ts` matches §5.1 table; unknown prices render `PRICE NOT VERIFIED`; UI in `ProviderHubPanel.tsx` |
+| 13 | No key fabrication; owner creates their own keys | IMPLEMENTED AND TESTED | No key material anywhere in the repo; doctor treats format-pass as never-valid; ProviderHub links official key pages only |
+| 14 | Secrets never in localStorage / browser JS | IMPLEMENTED AND TESTED | `src/test/api-doctor.test.ts` asserts no key persistence; Gemini key flows go to the Edge Function via `callBrain` with owner token |
+| 15 | Edge Function security hardening | IMPLEMENTED BUT NOT VERIFIED | `supabase/functions/gemini-brain/index.ts`: strict origin allowlist (`ANIS_ALLOWED_ORIGINS`), owner-token gate on verify/setkey/removekey, `x-goog-api-key` header, no wildcard CORS. Logic reviewed; live deployment not performed |
+| 16 | Durable task ledger with full lifecycle | IMPLEMENTED AND TESTED | `src/lib/anis/task-ledger.ts`; state-machine guard tests incl. COMPLETED-only-from-VERIFYING in `src/test/task-ledger.test.ts` |
+| 17 | Checkpoints + interrupted-task recovery | IMPLEMENTED AND TESTED | `detectInterrupted()`, `recoverInterruptedTasks()` in `runtime.ts`; ledger tests |
+| 18 | Cancellation that prevents later state overwrite | IMPLEMENTED AND TESTED | Sticky cancelled state + Orchestrator `cancelAll()`; `src/test/task-ledger.test.ts`, `src/test/orchestrator.test.ts` |
+| 19 | Orchestrator: concurrency cap, department pause, timeouts | IMPLEMENTED AND TESTED | `src/lib/anis/orchestrator.ts`; timeout/retry/pause tests in `src/test/orchestrator.test.ts` |
+| 20 | Delegation contract (no cross-department misuse) | IMPLEMENTED AND TESTED | `buildContract` rejects foreign workers; `src/test/orchestrator.test.ts` |
+| 21 | Load-aware resource guard | IMPLEMENTED AND TESTED | `loadAllowsWork` policy hook + `cloneLimits()` fix; `src/test/orchestrator.test.ts` |
+| 22 | Optional Mode 10 — Agent Headquarters | IMPLEMENTED BUT NOT VERIFIED | `AgentHeadquartersPanel` renders leaders/workers/jobs from the registry + orchestrator; browser-level manual check pending on owner machine |
+| 23 | Optional Mode 11 — Knowledge Vault | IMPLEMENTED BUT NOT VERIFIED | `KnowledgeVaultPanel` reads task memory/completion records; storage backend is localStorage + Supabase tasks as before |
+| 24 | Optional Mode 12 — Automation Workshop | PARTIALLY IMPLEMENTED | `AutomationWorkshopPanel`: workflow definitions in `anis3_workflows_v1`, action allowlist, dry-run + needs-approval states. No trigger scheduler or bounded-loop runtime yet |
+| 25 | Optional modes behind feature flag, 9 base modes intact | IMPLEMENTED AND TESTED | `OPTIONAL_MODES` + `modesFor(optionalEnabled)` in `anis-store.ts`; `src/test/anis-settings.test.ts` asserts base 9 always present and optional 3 only when enabled |
+| 26 | Intro sequence disabled by default | IMPLEMENTED AND TESTED | `introEnabled/showIntro/introMusic: false` in defaults; `src/test/anis-settings.test.ts` |
+| 27 | Two-clap voice wake (on-device audio detection) | IMPLEMENTED BUT NOT VERIFIED | `src/lib/clap-detect.ts` (Web Audio RMS transient detection, no cloud audio); `doubleClapWake: true` default; effect wired in `Dashboard.tsx`; real microphone behavior must be verified on the owner's laptop |
+| 28 | Live diagnostics replace hardcoded `ok: true` | IMPLEMENTED BUT NOT VERIFIED | `SettingsSecurityPanel` now calls a real `brain.status()` probe and shows the actual result |
+| 29 | Owner approval before each PC-changing action | IMPLEMENTED BUT NOT VERIFIED | Bridge allowlist marks mutating actions `needs_approval`; UI panels emit needs-approval states; end-to-end owner flow requires the owner's Windows machine |
+| 30 | Windows local bridge (`local-bridge/server.py`) | IMPLEMENTED BUT NOT VERIFIED | Stdlib-only server: loopback bind, pairing token, origin rejection, fixed allowlist, SQLite checkpoints, action log; syntax-checked in sandbox; not executed on Windows |
+| 31 | PowerShell 5.1 scripts (install/ollama/diagnostics/start/stop) | IMPLEMENTED BUT NOT VERIFIED | `scripts/INSTALL_ANIS_3_0.ps1`, `TEST_ANIS_OLLAMA.ps1`, `ANIS_DIAGNOSTICS.ps1`, `START_ANIS_LOCAL_BRIDGE.ps1`, `STOP_ANIS_LOCAL_BRIDGE.ps1`; written for PS 5.1 (no PS7-only syntax); not executed on Windows |
+| 32 | DPAPI / Windows Credential Manager for local secrets | PARTIALLY IMPLEMENTED | Bridge stores no provider keys yet (deliberate: cloud keys live server-side in Supabase secrets); DPAPI storage for future local secrets is documented in `local-bridge/README.md` |
+| 33 | FFmpeg discovery + local MP4 rendering | NOT IMPLEMENTED | No FFmpeg integration exists in active source. Video Studio remains storyboard + SRT + browser TTS (as in original source). Render claims are forbidden |
+| 34 | Social publishing adapters (Instagram/YouTube/X/LinkedIn) | NOT IMPLEMENTED | Social Hub remains draft + approval queue. Approved is not published; no publishing API integration exists |
+| 35 | Windows-level cursor control via gestures | NOT IMPLEMENTED | Gesture control remains browser-local (elementFromPoint/scrollBy). The local bridge does not move the OS cursor |
+| 36 | Eye-lock as identity verification | NOT IMPLEMENTED | EyeLockGate remains presence/gaze + local PIN. It is not retina/identity matching and must not be described as such |
+| 37 | Config import (.env / JSON bundle, masked) | PARTIALLY IMPLEMENTED | Import parsing/masking flow specified in ProviderHub; paste-based key entry implemented; full file-import dialog pending |
+| 38 | Provider usage/quota + cost estimation | PARTIALLY IMPLEMENTED | Router tracks usage returned by providers and surfaces it in SSE meta; per-provider budget caps exist in config; no provider-side billing API integration |
+| 39 | Cross-cutting features (Part 23, items 1–40) | PARTIALLY IMPLEMENTED | Implemented: executive briefing data (task summary), approval inbox states, circuit-breaker + retry caps, offline/local-first routing, settings journal (ledger events), artifact paths on completion. Not implemented: versioned creative projects, render resume, cloud sync conflict resolver, agent quarantine UI |
+| 40 | Executive daily briefing / department standup | PARTIALLY IMPLEMENTED | Aggregates exist from the ledger/orchestrator; no scheduled briefing job yet |
+
+## Known blockers (owner action required)
+
+1. **API keys** — ANIS never fabricates keys. Create them yourself at the official links shown in Settings → Providers & API Doctor. Until a key is verified by the doctor, that provider stays disabled.
+2. **Ollama live verification** — run `powershell -File scripts\TEST_ANIS_OLLAMA.ps1 -TestModel qwen3:4b` on your laptop; ANIS's local routing was implemented against the official API but could not be executed from the sandbox.
+3. **Supabase secrets** — set `ANIS_ALLOWED_ORIGINS` and `ANIS_OWNER_TOKEN` secrets for the `gemini-brain` function (owner token is required before key operations in Setup Wizard).
+4. **Local bridge pairing** — start `scripts\START_ANIS_LOCAL_BRIDGE.ps1` and paste the pairing token into ANIS to enable desktop actions.

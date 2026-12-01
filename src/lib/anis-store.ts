@@ -7,7 +7,33 @@ export type AnisMode =
   | "dev"
   | "productivity"
   | "social"
-  | "settings";
+  | "settings"
+  | "hq"
+  | "vault"
+  | "automation";
+
+/** Optional modes 10–12 are hidden unless the owner enables them. */
+export const BASE_MODES: AnisMode[] = [
+  "assistant",
+  "studio",
+  "video",
+  "pc",
+  "research",
+  "dev",
+  "productivity",
+  "social",
+  "settings",
+];
+
+export const OPTIONAL_MODES: Array<{ id: AnisMode; label: string }> = [
+  { id: "hq", label: "10. Agent Headquarters" },
+  { id: "vault", label: "11. Knowledge Vault" },
+  { id: "automation", label: "12. Automation Workshop" },
+];
+
+export function modesFor(optionalEnabled: boolean): AnisMode[] {
+  return optionalEnabled ? [...BASE_MODES, ...OPTIONAL_MODES.map((m) => m.id)] : BASE_MODES;
+}
 
 export type CoreStatus = "ONLINE" | "LISTENING" | "THINKING" | "SPEAKING" | "STOPPED";
 export type AnisFaceStyle = "orb" | "wireglobe" | "particle" | "reactor" | "prism" | "aurora";
@@ -103,6 +129,7 @@ export interface AnisSettings {
   language: string;
   permissionTier: PermissionTier;
   doubleClapWake: boolean;
+  optionalModes: boolean;
   liveCaptions: boolean;
   density: LayoutDensity;
   reducedMotion: boolean;
@@ -137,16 +164,18 @@ export const DEFAULT_SETTINGS: AnisSettings = {
   voiceProfile: "cute",
   language: "en-US",
   permissionTier: "ASSIST",
-  doubleClapWake: false,
+  doubleClapWake: true,
+  optionalModes: false,
   liveCaptions: true,
   density: "normal",
   reducedMotion: false,
   ownerName: "Anis Bharadwaj",
   voiceLanguages: ["en-US", "hi-IN", "as-IN", "ne-NP"],
-  introEnabled: true,
-  introMusic: true,
+  // The owner asked for no intro sequence on startup.
+  introEnabled: false,
+  introMusic: false,
   eyeLockEnabled: false,
-  showIntro: true,
+  showIntro: false,
   greetingLanguage: "en-US",
 };
 
@@ -199,7 +228,10 @@ export function greetingFor(language: string, hour: number): string {
   return set.evening;
 }
 
-export const VOICE_PROFILE_PRESETS: Record<VoiceProfile, { label: string; rate: number; pitch: number }> = {
+export const VOICE_PROFILE_PRESETS: Record<
+  VoiceProfile,
+  { label: string; rate: number; pitch: number }
+> = {
   cute: { label: "Cute", rate: 1.08, pitch: 1.22 },
   warm: { label: "Warm", rate: 0.96, pitch: 0.94 },
   energetic: { label: "Energetic", rate: 1.18, pitch: 1.12 },
@@ -226,7 +258,11 @@ export function buildSrtFromScenes(scenes: VideoScene[]): string {
     .join("\n");
 }
 
-export function downloadTextFile(filename: string, content: string, mime = "text/plain;charset=utf-8"): void {
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  mime = "text/plain;charset=utf-8",
+): void {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

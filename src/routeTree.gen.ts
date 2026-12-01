@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as HologramRouteImport } from './routes/hologram'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
+import { Route as ApiOllamaRouteImport } from './routes/api/ollama'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -28,35 +29,44 @@ const ApiChatRoute = ApiChatRouteImport.update({
   path: '/api/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiOllamaRoute = ApiOllamaRouteImport.update({
+  id: '/api/ollama',
+  path: '/api/ollama',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/hologram': typeof HologramRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/ollama': typeof ApiOllamaRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/hologram': typeof HologramRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/ollama': typeof ApiOllamaRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/hologram': typeof HologramRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/ollama': typeof ApiOllamaRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/hologram' | '/api/chat'
+  fullPaths: '/' | '/hologram' | '/api/chat' | '/api/ollama'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/hologram' | '/api/chat'
-  id: '__root__' | '/' | '/hologram' | '/api/chat'
+  to: '/' | '/hologram' | '/api/chat' | '/api/ollama'
+  id: '__root__' | '/' | '/hologram' | '/api/chat' | '/api/ollama'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   HologramRoute: typeof HologramRoute
   ApiChatRoute: typeof ApiChatRoute
+  ApiOllamaRoute: typeof ApiOllamaRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -82,6 +92,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiChatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ollama': {
+      id: '/api/ollama'
+      path: '/api/ollama'
+      fullPath: '/api/ollama'
+      preLoaderRoute: typeof ApiOllamaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -89,6 +106,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   HologramRoute: HologramRoute,
   ApiChatRoute: ApiChatRoute,
+  ApiOllamaRoute: ApiOllamaRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
