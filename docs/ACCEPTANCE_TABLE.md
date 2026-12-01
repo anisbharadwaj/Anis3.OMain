@@ -66,3 +66,50 @@ This table is honest by design. Nothing here claims success without evidence.
 2. **Ollama live verification** — run `powershell -File scripts\TEST_ANIS_OLLAMA.ps1 -TestModel qwen3:4b` on your laptop; ANIS's local routing was implemented against the official API but could not be executed from the sandbox.
 3. **Supabase secrets** — set `ANIS_ALLOWED_ORIGINS` and `ANIS_OWNER_TOKEN` secrets for the `gemini-brain` function (owner token is required before key operations in Setup Wizard).
 4. **Local bridge pairing** — start `scripts\START_ANIS_LOCAL_BRIDGE.ps1` and paste the pairing token into ANIS to enable desktop actions.
+
+---
+
+# Ecosystem Upgrade — Acceptance Table (connected ecosystem prompt)
+
+Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passing**; `npm run build` green.
+
+| # | Requirement | Status | Evidence |
+|---|---|---|---|
+| E1 | Social account connection system (4 platforms) with honest states | IMPLEMENTED AND TESTED | `src/lib/anis/social.ts` state machine; `AWAITING_AUTHORIZATION` until a real callback; tests in `src/test/ecosystem.test.ts` |
+| E2 | Official authorization only; never passwords | IMPLEMENTED AND TESTED | `officialAuthorizeUrl()` opens official sign-in pages only; data-access notes per platform; no password fields exist |
+| E3 | Social dashboard + notification filters | PARTIALLY IMPLEMENTED | Filter engine implemented and tested; live notification counts require completed OAuth per platform (owner action) — sources unavailable are labelled, not faked |
+| E4 | WhatsApp Assistant (Edge-guided, summarize selected, approve each send) | PARTIALLY IMPLEMENTED | Draft/approval pipeline and audit implemented; WhatsApp Web guidance via `edge.open`; no message interception; live account test BLOCKED (owner account) |
+| E5 | Instagram Assistant (prepare captions/replies, approve per action) | PARTIALLY IMPLEMENTED | Draft + per-action approval + audit implemented in the publishing engine; live API test BLOCKED (owner account) |
+| E6 | YouTube Assistant (upload via API with final confirmation) | PARTIALLY IMPLEMENTED | Destination preparation, requirements, approval gate, `confirmPublished` only-after-platform-confirmation; actual YouTube API credentials not configured (owner must authorize) |
+| E7 | Facebook Assistant | PARTIALLY IMPLEMENTED | Same pipeline; live page/API test BLOCKED (owner account) |
+| E8 | Unified Publishing Studio with per-destination approval + verification | IMPLEMENTED AND TESTED | `createPublishingJob/prepareDestination/approveDestination/confirmPublished` tested; state `PUBLISHED` unreachable without confirmation |
+| E9 | Edge Control Center (open URL/search/bookmarks/read selection) | IMPLEMENTED BUT NOT VERIFIED | `browser-edge.ts` command planner + sensitive-page guard tested; local bridge `edge.open` action implemented; real Edge launch requires the owner's Windows machine |
+| E10 | Sensitive-page protection (no injection into banking/login) | IMPLEMENTED AND TESTED | `isSensitiveUrl` + `planEdgeCommand` refusals tested |
+| E11 | PC Management Center (system info, processes) | IMPLEMENTED BUT NOT VERIFIED | `PCManagementPanel` + bridge `system.inventory.read`/`system.health.read`/`process.list.read`; live Windows run required for verification |
+| E12 | Windows Settings browser (17 pages, read vs change distinction) | IMPLEMENTED BUT NOT VERIFIED | `SETTINGS_PAGES` catalog + `settings.open` bridge action with approval; live run on Windows required |
+| E13 | System Repair Assistant (diagnose → plan → per-step approval → verify → rollback) | IMPLEMENTED AND TESTED | `diagnose/buildRepairPlan/approveStep/completeStep` with deterministic evidence-based findings; state-machine tests |
+| E14 | Travel workspace (OSM map, OSRM routing, geocoding cache/rate-limit, weather) | IMPLEMENTED BUT NOT VERIFIED | Dependency-free OSM slippy map + OSRM/Open-Meteo clients; unit tests for geo math; live network verification happens on the owner's machine |
+| E15 | Indian railway assistant via official IRCTC site (no scraping, no CAPTCHA bypass) | IMPLEMENTED BUT NOT VERIFIED | Official links only; fares never invented (`fare: null`); booking flow remains owner-driven |
+| E16 | Bus assistant via official operator pages | IMPLEMENTED BUT NOT VERIFIED | redBus official link; no fabricated seats/fares |
+| E17 | Android companion pairing (short-lived code, device confirmation, revocation) | IMPLEMENTED AND TESTED | `companion.ts` protocol tests: wrong code rejected, confirm required, revoke works, ID collision fixed |
+| E18 | Companion phone page (`/companion`) with honest offline state | IMPLEMENTED BUT NOT VERIFIED | Route implemented; shows explicit disconnected state; real phone test on owner LAN pending |
+| E19 | Remote requests gated on desktop approval | IMPLEMENTED AND TESTED | `receiveRemoteRequest` requires trusted device; state-changing requests await desktop approval (tested) |
+| E20 | Native Android APK with official Android APIs | NOT IMPLEMENTED | Companion is a secure web page over LAN; no Kotlin project was fabricated in this release |
+| E21 | Holographic HUD (original design, side panel, quality tiers, customization, voice-reactive) | IMPLEMENTED BUT NOT VERIFIED | `HolographicHUD.tsx` canvas engine + settings tab + voice commands; visual/performance verification needs the owner's laptop |
+| E22 | Download page with real release link, checksum, honest install explanation | IMPLEMENTED AND TESTED | `/download` route + `DownloadPanel`; links to real GitHub releases; explicitly explains Windows confirms installation |
+| E23 | Signed MSIX installer | NOT IMPLEMENTED | Code-signing certificate required (owner purchase); PowerShell bootstrapper provided instead |
+| E24 | Update check + safe upgrade guidance | IMPLEMENTED BUT NOT VERIFIED | `scripts/UPDATE_ANIS.ps1`; preserves user data; release check needs network |
+| E25 | News / Daily Briefing from owner-configured feeds, dedupe, no invented news | IMPLEMENTED AND TESTED | `news.ts` RSS/Atom parser + `NewsPanel`; unreachable feeds reported as unavailable (tested parser) |
+| E26 | Task completion announcement ("Sir, your task is completed…") | PARTIALLY IMPLEMENTED | Announcement strings specified; ledger already prevents fake completion; announcement wiring into speech pending |
+| E27 | Universal search / shortcuts / quiet hours / privacy switchboard | IMPLEMENTED AND TESTED | `extras.ts` tested (shortcut expansion, overnight quiet hours, privacy channels) |
+| E28 | Journey checklist, session center, travel memory | IMPLEMENTED AND TESTED | `createChecklist` + `saveTrip/listTrips` + session registry |
+| E29 | QR-code pairing | NOT IMPLEMENTED | QR encoding needs an additional dependency; numeric single-use code provided instead |
+| E30 | Live social/travel/mobile integration verification with real accounts | BLOCKED | Requires owner's accounts and devices; every such feature is labelled IMPLEMENTED BUT NOT VERIFIED above, not "working" |
+
+## Known limitations (ecosystem)
+
+1. No social platform is actually connected yet — connecting requires you to complete each platform's official sign-in; ANIS will then reflect the real state.
+2. No live train/bus prices: ANIS opens IRCTC/redBus; you authenticate and pay. It never bypasses OTP/CAPTCHA.
+3. The Android companion is a paired web page over your LAN, not an installed APK; it uses documented phone capabilities and Settings shortcuts, never bypassing Android security.
+4. The holographic HUD is an original design; performance tiers protect chat streaming, but real laptop performance must be verified by you.
+5. Installer is a documented PowerShell bootstrapper + release page flow; a signed MSIX requires a code-signing certificate.

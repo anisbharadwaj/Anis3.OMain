@@ -50,6 +50,8 @@ ACTION_ALLOWLIST = {
     "ollama.tags.read": False,
     "ollama.chat": False,
     "file.list.read": False,
+    "app.inventory.read": False,
+    "edge.open": False,         # opens a URL in the owner's Edge (navigation, not automation)
     "file.move": True,          # requires owner approval
     "file.delete": True,        # requires owner approval
     "app.launch": True,         # requires owner approval
@@ -169,6 +171,47 @@ def list_checkpoints(task_id: str) -> list:
     return [{"id": r[0], "state": r[1], "created_at": r[2]} for r in rows]
 
 
+def app_inventory() -> list:
+    # Read-only installed-app inventory from the standard uninstall registry keys.
+    ps = (
+        "$paths = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',"
+        "'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',"
+        "'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*';"
+        "Get-ItemProperty $paths -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.DisplayName } | "
+        "Select-Object -First 200 DisplayName, DisplayVersion, InstallLocation | "
+        "ConvertTo-Json -Compress"
+    )
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    try:
+        data = json.loads(out.stdout or "[]")
+        if isinstance(data, dict):
+            data = [data]
+        return [
+            {
+                "name": d.get("DisplayName", ""),
+                "version": d.get("DisplayVersion"),
+                "path": d.get("InstallLocation"),
+            }
+            for d in data
+        ]
+    except json.JSONDecodeError:
+        return []
+
+
+def edge_open(url: str) -> dict:
+    if not url.startswith(("http://", "https://")):
+        return {"error": "INVALID_URL"}
+    # Opens the page in the owner's Edge session. Sensitive pages (sign-in,
+    # payment, identity) remain fully owner-interactive - ANIS never types,
+    # reads or automates them.
+    subprocess.Popen(["cmd", "/c", "start", "msedge", url], shell=False, check=False)
+    return {"opened_in_edge": url}
+
+
 def run_action(action: str, params: dict, approved: bool) -> dict:
     if action not in ACTION_ALLOWLIST:
         return {"error": f"ACTION_NOT_ALLOWED: '{action}' is not on the fixed allowlist."}
@@ -202,6 +245,10 @@ def run_action(action: str, params: dict, approved: bool) -> dict:
         if not os.path.isdir(target):
             return {"error": "PATH_NOT_FOUND"}
         return {"entries": sorted(os.listdir(target))[:500]}
+    if action == "app.inventory.read":
+        return {"apps": app_inventory()}
+    if action == "edge.open":
+        return edge_open(str(params.get("url", "")))
     if action == "app.launch":
         target = params.get("target", "")
         if not target or any(c in target for c in "&|;$`"):

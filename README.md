@@ -21,6 +21,20 @@ prove, and an optional Windows local bridge for owner-approved desktop actions.
 - **No intro by default; two-clap wake.** The boot intro is disabled; clap twice (on-device audio detection, `doubleClapWake` in Settings) to toggle voice.
 - **Honest feature labels.** No MP4 rendering, no social publishing, no OS-cursor control, no biometric identity claims — see `docs/ACCEPTANCE_TABLE.md` for the full honest status of every requirement.
 
+
+## Connected ecosystem (upgrade 2)
+
+- **Social Media Command Center** (Social Hub mode): connect Instagram/Facebook/YouTube/WhatsApp through each platform's **official sign-in only** (ANIS never asks for passwords), unified notification filters, and a Unified Publishing Studio that prepares platform-specific titles/captions and requires **separate approval per destination** — a post is only "published" when the platform confirms it.
+- **Microsoft Edge Control Center** (PC Control mode): open URLs, search, bookmarks, research collections, user-selected page reading with a hard guard that refuses sign-in/banking/payment pages.
+- **PC Management Center** (PC Control mode): real read-only diagnostics via the local bridge, a browser for 17 official Windows Settings pages, and a Repair Assistant that plans fixes with per-step approval, verification and rollback.
+- **Travel & Navigation** (optional mode 13): dependency-free OpenStreetMap slippy map, OSRM driving/walking/cycling routes, Nominatim geocoding (cached + rate-limited), Open-Meteo weather, and IRCTC/redBus **official booking links only** — fares and schedules are never invented.
+- **Android Companion** (PC Control mode + `/companion` on your phone over LAN): single-use 5-minute pairing code, device confirmation and revocation on the desktop, remote requests that always wait for desktop approval, and an honest "desktop offline" state.
+- **Holographic HUD** (Settings → Holographic HUD): an original sci-fi side-panel hologram with canvas rings, arcs, waveform and particles, four quality tiers, full color/glow/size customization, and voice commands ("activate / hide holographic HUD").
+- **Daily Briefing** (optional mode 14): RSS/Atom news you configure (publisher + time + link on every item, deduplication, no invented news), pending tasks and reminders.
+- **Download page** (`/download`): real release link, version/checksum display, and an honest explanation that Windows itself performs the installation (no fake progress bars). Update checks via `scripts\UPDATE_ANIS.ps1`.
+
+Full honest status of every ecosystem requirement: `docs/ACCEPTANCE_TABLE.md` (section "Ecosystem Upgrade"). Permissions and privacy model: `docs/PERMISSIONS_AND_PRIVACY.md`.
+
 ## Windows setup (PowerShell 5.1)
 
 ```powershell
@@ -60,7 +74,7 @@ in URLs, never in this repository. Set `ANIS_ALLOWED_ORIGINS` and
 ```sh
 npm i
 npm run dev      # start the app
-npm test         # 9 test files, 61 tests
+npm test         # 10 test files, 81 tests
 npm run build    # production build
 ```
 

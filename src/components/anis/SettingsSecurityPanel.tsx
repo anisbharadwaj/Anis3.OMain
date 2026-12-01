@@ -36,7 +36,7 @@ interface SettingsSecurityPanelProps {
 const TIERS: PermissionTier[] = ["OBSERVE", "ASSIST", "EXECUTE"];
 const DENSITIES: LayoutDensity[] = ["compact", "normal", "expanded"];
 
-type Tab = "command" | "voice" | "appearance" | "security" | "providers" | "diagnostics";
+type Tab = "command" | "voice" | "appearance" | "security" | "providers" | "diagnostics" | "hud";
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "command", label: "Command" },
@@ -45,6 +45,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "security", label: "Security" },
   { id: "providers", label: "Providers & API Doctor" },
   { id: "diagnostics", label: "Diagnostics" },
+  { id: "hud", label: "Holographic HUD" },
 ];
 
 export function SettingsSecurityPanel({
@@ -539,7 +540,7 @@ export function SettingsSecurityPanel({
             </label>
             <label className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5">
               <span className="text-[11px]">
-                Optional modes 10–12 (Agent HQ · Knowledge Vault · Automation)
+                Optional modes 10–14 (Agent HQ · Vault · Automation · Travel · Daily Briefing)
               </span>
               <input
                 type="checkbox"
@@ -550,6 +551,87 @@ export function SettingsSecurityPanel({
             </label>
           </section>
         </>
+      )}
+
+      {tab === "hud" && (
+        <section className="hud-card flex flex-col gap-2 p-3.5">
+          <span className="hud-label">HOLOGRAPHIC HUD (ORIGINAL DESIGN)</span>
+          <label className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5">
+            <span className="text-[11px]">Show holographic side panel</span>
+            <input
+              type="checkbox"
+              checked={settings.holographicHud}
+              onChange={(e) => onChangeSettings({ ...settings, holographicHud: e.target.checked })}
+              className="h-3.5 w-3.5 accent-primary"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5 text-[11px]">
+            Quality tier (protects chat performance)
+            <select
+              value={settings.hudQuality}
+              onChange={(e) =>
+                onChangeSettings({
+                  ...settings,
+                  hudQuality: e.target.value as AnisSettings["hudQuality"],
+                })
+              }
+              className="rounded bg-black/40 px-2 py-0.5 text-[11px]"
+            >
+              <option value="low">Low</option>
+              <option value="balanced">Balanced</option>
+              <option value="high">High</option>
+              <option value="cinematic">Cinematic</option>
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <label className="flex items-center justify-between gap-2">
+              Face color
+              <input
+                type="color"
+                value={settings.hudFaceColor}
+                onChange={(e) => onChangeSettings({ ...settings, hudFaceColor: e.target.value })}
+                className="h-6 w-10"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Eye/waveform color
+              <input
+                type="color"
+                value={settings.hudEyeColor}
+                onChange={(e) => onChangeSettings({ ...settings, hudEyeColor: e.target.value })}
+                className="h-6 w-10"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Glow
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.hudGlow}
+                onChange={(e) => onChangeSettings({ ...settings, hudGlow: Number(e.target.value) })}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Particle density
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.hudParticleDensity}
+                onChange={(e) =>
+                  onChangeSettings({ ...settings, hudParticleDensity: Number(e.target.value) })
+                }
+              />
+            </label>
+          </div>
+          <p className="text-[10px] text-slate-500">
+            Panel position/size are adjustable on the HUD itself. Reduced-motion (Appearance tab)
+            also calms HUD animation. Settings persist and reload with ANIS.
+          </p>
+        </section>
       )}
 
       {tab === "diagnostics" && (

@@ -10,7 +10,9 @@ export type AnisMode =
   | "settings"
   | "hq"
   | "vault"
-  | "automation";
+  | "automation"
+  | "travel"
+  | "news";
 
 /** Optional modes 10–12 are hidden unless the owner enables them. */
 export const BASE_MODES: AnisMode[] = [
@@ -29,6 +31,8 @@ export const OPTIONAL_MODES: Array<{ id: AnisMode; label: string }> = [
   { id: "hq", label: "10. Agent Headquarters" },
   { id: "vault", label: "11. Knowledge Vault" },
   { id: "automation", label: "12. Automation Workshop" },
+  { id: "travel", label: "13. Travel & Navigation" },
+  { id: "news", label: "14. Daily Briefing" },
 ];
 
 export function modesFor(optionalEnabled: boolean): AnisMode[] {
@@ -140,6 +144,14 @@ export interface AnisSettings {
   eyeLockEnabled: boolean;
   showIntro: boolean;
   greetingLanguage: string;
+  holographicHud: boolean;
+  hudQuality: "low" | "balanced" | "high" | "cinematic";
+  hudFaceColor: string;
+  hudEyeColor: string;
+  hudGlow: number;
+  hudParticleDensity: number;
+  hudWidth: number;
+  hudSide: "left" | "right";
 }
 
 export const STORAGE_KEYS = {
@@ -177,6 +189,15 @@ export const DEFAULT_SETTINGS: AnisSettings = {
   eyeLockEnabled: false,
   showIntro: false,
   greetingLanguage: "en-US",
+  // Holographic HUD — compact side panel by default, hidden until activated.
+  holographicHud: false,
+  hudQuality: "balanced",
+  hudFaceColor: "#7c5cff",
+  hudEyeColor: "#22d3ee",
+  hudGlow: 0.6,
+  hudParticleDensity: 0.5,
+  hudWidth: 320,
+  hudSide: "right",
 };
 
 export const ANIS_LANGUAGES: Array<{ code: string; label: string; native: string }> = [

@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router";
 import {
   Bot,
   Database,
+  Map,
+  Newspaper,
   Workflow,
   Accessibility,
   Aperture,
@@ -126,6 +128,8 @@ const OPTIONAL_ICONS: Record<string, typeof Bot> = {
   hq: Bot,
   vault: Database,
   automation: Workflow,
+  travel: Map,
+  news: Newspaper,
 };
 
 export function SystemSidebar({
@@ -146,7 +150,11 @@ export function SystemSidebar({
               ? "10 leaders · 100 workers · live job queue"
               : m.id === "vault"
                 ? "Search task memory, artifacts & notes"
-                : "Owner-approved automation sequences",
+                : m.id === "travel"
+                  ? "OSM routes, weather, official booking links"
+                  : m.id === "news"
+                    ? "RSS briefing + pending tasks"
+                    : "Owner-approved automation sequences",
           icon: OPTIONAL_ICONS[m.id] ?? Bot,
         }))
       : []),

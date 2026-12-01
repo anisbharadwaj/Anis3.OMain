@@ -53,6 +53,12 @@ import {
   AutomationWorkshopPanel,
   KnowledgeVaultPanel,
 } from "@/components/anis/panels/WorkforcePanels";
+import { SocialCenterPanel } from "@/components/anis/panels/SocialCenterPanel";
+import { PCManagementPanel } from "@/components/anis/panels/PCManagementPanel";
+import { TravelPanel } from "@/components/anis/panels/TravelPanel";
+import { NewsPanel } from "@/components/anis/panels/NewsPanel";
+import { CompanionPanel } from "@/components/anis/panels/CompanionPanel";
+import { HolographicHUD } from "@/components/anis/hud/HolographicHUD";
 import { cloudLoad, cloudSave } from "@/lib/cloud-sync";
 import { createClapDetector, type ClapDetector } from "@/lib/clap-detect";
 import { anisLedger, anisOrchestrator, recoverInterruptedTasks } from "@/lib/anis/runtime";
@@ -290,6 +296,21 @@ export function Dashboard() {
     async (rawText: string, options?: { modeOverride?: AnisMode; agentName?: string }) => {
       const text = rawText.trim();
       if (!text) return;
+
+      // Voice/text shortcuts for the holographic HUD.
+      const lower = text.toLowerCase();
+      if (
+        /activate( the)? holographic hud|holographic (mode|hud) on|open holographic/.test(lower)
+      ) {
+        setSettings((s) => ({ ...s, holographicHud: true }));
+        logAction("Holographic HUD activated by command");
+        return;
+      }
+      if (/hide( the)? holographic hud|holographic (mode|hud) off|close holographic/.test(lower)) {
+        setSettings((s) => ({ ...s, holographicHud: false }));
+        logAction("Holographic HUD hidden by command");
+        return;
+      }
 
       const extractedTask = extractTaskCommand(text);
       if (extractedTask) {
@@ -884,16 +905,20 @@ export function Dashboard() {
             )}
 
             {mode === "pc" && (
-              <GestureControlPanel
-                active={gesturesActive}
-                pinchSensitivity={settings.pinchSensitivity}
-                onPinchSensitivityChange={(val) =>
-                  setSettings((s) => ({ ...s, pinchSensitivity: val }))
-                }
-                onToggleActive={setGesturesActive}
-                onSwipeMode={handleSwipeMode}
-                onLogAction={logAction}
-              />
+              <div className="space-y-4">
+                <GestureControlPanel
+                  active={gesturesActive}
+                  pinchSensitivity={settings.pinchSensitivity}
+                  onPinchSensitivityChange={(val) =>
+                    setSettings((s) => ({ ...s, pinchSensitivity: val }))
+                  }
+                  onToggleActive={setGesturesActive}
+                  onSwipeMode={handleSwipeMode}
+                  onLogAction={logAction}
+                />
+                <PCManagementPanel />
+                <CompanionPanel />
+              </div>
             )}
 
             {mode === "research" && (
@@ -921,12 +946,15 @@ export function Dashboard() {
             )}
 
             {mode === "social" && (
-              <SocialHubPanel
-                drafts={socialDrafts}
-                onChangeDrafts={setSocialDrafts}
-                onRequestApproval={handleRequestSocialApproval}
-                onRunAgentPrompt={(agent, prompt) => handleRunAgent(agent, prompt, "social")}
-              />
+              <div className="space-y-4">
+                <SocialHubPanel
+                  drafts={socialDrafts}
+                  onChangeDrafts={setSocialDrafts}
+                  onRequestApproval={handleRequestSocialApproval}
+                  onRunAgentPrompt={(agent, prompt) => handleRunAgent(agent, prompt, "social")}
+                />
+                <SocialCenterPanel />
+              </div>
             )}
 
             {mode === "settings" && (
@@ -945,6 +973,10 @@ export function Dashboard() {
             {mode === "vault" && <KnowledgeVaultPanel />}
 
             {mode === "automation" && <AutomationWorkshopPanel />}
+
+            {mode === "travel" && <TravelPanel />}
+
+            {mode === "news" && <NewsPanel />}
 
             {!dockVisible && mode !== "settings" && (
               <div className="hud-card flex min-h-[320px] flex-col p-3">
@@ -1072,6 +1104,17 @@ export function Dashboard() {
         onToggleVoice={handleToggleVoice}
         onEmergencyStop={handleEmergencyStop}
         onExportData={handleExportAll}
+      />
+      <HolographicHUD
+        open={settings.holographicHud}
+        settings={settings}
+        status={status}
+        speaking={status === "SPEAKING"}
+        listening={status === "LISTENING"}
+        activeTasks={anisOrchestrator.activeJobs() + anisOrchestrator.queueDepth()}
+        cpuLike={telemetry.memoryPercent}
+        onToggle={() => setSettings((s) => ({ ...s, holographicHud: !s.holographicHud }))}
+        onSettingsChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
       />
     </div>
   );
