@@ -188,12 +188,13 @@ Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passi
 | V7 | Narration via TTS during render/preview | IMPLEMENTED | SpeechSynthesis per scene; browsers cannot capture TTS into the recording (stated in UI) |
 | V8 | Microphone voice-over mixed into export | IMPLEMENTED BUT NOT VERIFIED | Explicit consent via getUserMedia; AudioContext mixed into MediaRecorder stream; needs real hardware |
 | V9 | Instagram publish with viral caption + hashtags | PARTIALLY IMPLEMENTED (BY DESIGN) | AI/local caption packs + one-tap approve → clipboard + opens instagram.com. Automated personal-account posting is REFUSED: Meta exposes no official API — the final tap is always the owner's |
-| V10 | QR code pairing | IMPLEMENTED AND TESTED | Offline MIT `qrcode-generator` vendored as a dependency; `makeQrMatrix/drawQrToCanvas` tested (finder patterns, determinism); payload = LAN URL + single-use code, no secrets; scanning + desktop confirmation needs the owner's phone |
+| V10 | QR code pairing | IMPLEMENTED AND TESTED | Offline MIT `qrcode-generator` vendored as a dependency; `makeQrMatrix/drawQrToCanvas` tested (finder patterns, determinism); payload = LAN URL + single-use code, no secrets; **v3.1.0 fix: the QR now encodes the PC's LAN IPv4 (WebRTC auto-detect + manual `ipconfig` fallback), never `localhost`; server must run with `--host`; scanning + desktop confirmation needs the owner's phone** |
 | V11 | Companion page auto-pair from QR `?code=` | IMPLEMENTED AND TESTED | `src/routes/companion.tsx` prefills and submits once; device still PENDING until desktop confirms |
 | V12 | "Install ANIS as a phone app" (PWA) | IMPLEMENTED BUT NOT VERIFIED | `beforeinstallprompt` capture + prompt button in CompanionPanel; `public/sw.js` offline app shell (never caches /api or Supabase); registered in production builds only |
 | V13 | Standalone signed Android APK | NOT IMPLEMENTED | Requires a Capacitor/Android build chain and a signing key; PWA install is the delivered path |
 | V14 | One-click desktop launch (Desktop + Start Menu shortcuts, Edge app window) | IMPLEMENTED BUT NOT VERIFIED | `scripts/LAUNCH_ANIS.ps1` (starts server if down, waits, opens `--app=` window) + shortcut creation in `INSTALL_ANIS_3_0.ps1`; needs the owner's PC |
 | V15 | Signed MSIX installer | NOT IMPLEMENTED | Requires a code-signing certificate; documented PowerShell bootstrapper remains the delivery path |
+| V16 | QR pairing uses the PC's LAN IP, not localhost (v3.1.0 phone-connect fix) | IMPLEMENTED AND TESTED | `extractPrivateIpv4`/`lanOrigin`/`detectLanIpv4` in `src/lib/anis/qr.ts` (ICE-candidate probe, mDNS + public IPs skipped — unit-tested); `CompanionPanel` auto-detects, persists a manual IP fallback, shows the full phone URL and `--host`/firewall guidance; launcher passes `--host` so the server accepts LAN connections |
 
 ## Known limitations (upgrade 6)
 
@@ -203,3 +204,5 @@ Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passi
 4. No live trending data: Instagram/TikTok expose no official trending API. Hook analysis = Gemini reasoning + curated patterns.
 5. Instagram auto-posting is impossible via official APIs for personal accounts; ANIS prepares and hands off with one approval tap.
 6. The QR encodes a LAN URL — phone and PC must share the Wi-Fi network; remote pairing would need an authenticated relay (not built).
+7. LAN IP auto-detection relies on WebRTC ICE candidates; Chrome/Edge over plain http may hide LAN IPs behind mDNS names, in which case the owner types the PC's IPv4 (from `ipconfig`) into the companion panel once — it is remembered.
+8. The dev server must be started with `--host` (the launcher and the in-app guidance do this) and Windows Firewall must allow Node.js on private networks, otherwise the phone cannot reach the PC.

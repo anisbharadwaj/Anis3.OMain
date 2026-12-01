@@ -1,6 +1,6 @@
 // Tests for the offline QR pairing encoder.
 
-import { makeQrMatrix, pairingPayload } from "@/lib/anis/qr";
+import { extractPrivateIpv4, lanOrigin, makeQrMatrix, pairingPayload } from "@/lib/anis/qr";
 
 describe("qr pairing", () => {
   it("builds a companion URL with the single-use code", () => {
@@ -37,5 +37,40 @@ describe("qr pairing", () => {
     }
     expect(equal).toBe(true);
     expect(() => makeQrMatrix("")).toThrow("QR_PAYLOAD_EMPTY");
+  });
+});
+
+describe("LAN address resolution", () => {
+  it("extracts a private IPv4 from ICE candidate strings", () => {
+    expect(
+      extractPrivateIpv4([
+        "candidate:842163049 1 udp 1677729535 192.168.1.42 52345 typ srflx",
+        "candidate:1 1 udp 2122260223 10.0.0.7 45123 typ host",
+      ]),
+    ).toBe("192.168.1.42");
+    expect(extractPrivateIpv4(["candidate:1 1 udp 2122260223 172.16.9.200 45123 typ host"])).toBe(
+      "172.16.9.200",
+    );
+    expect(extractPrivateIpv4(["candidate:1 1 udp 2122260223 172.31.255.1 45123 typ host"])).toBe(
+      "172.31.255.1",
+    );
+  });
+
+  it("skips mDNS-obfuscated candidates and public IPs", () => {
+    expect(
+      extractPrivateIpv4([
+        "candidate:1 1 udp 2122260223 a1b2c3d4-e5f6.local 45123 typ host",
+        "candidate:2 1 udp 1677729535 8.8.8.8 52345 typ srflx",
+      ]),
+    ).toBeNull();
+    expect(
+      extractPrivateIpv4(["candidate:1 1 udp 2122260223 203.0.113.9 45123 typ host"]),
+    ).toBeNull();
+    expect(extractPrivateIpv4([])).toBeNull();
+  });
+
+  it("builds a phone-reachable LAN origin", () => {
+    expect(lanOrigin("192.168.1.5", "8080")).toBe("http://192.168.1.5:8080");
+    expect(lanOrigin(" 10.0.0.7 ", "")).toBe("http://10.0.0.7:80");
   });
 });

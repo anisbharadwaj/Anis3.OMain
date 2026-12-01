@@ -44,7 +44,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "voice", label: "Voice & Languages" },
   { id: "appearance", label: "Appearance" },
   { id: "security", label: "Security" },
-  { id: "providers", label: "Providers & API Doctor" },
+  { id: "providers", label: "API Keys & Doctor" },
   { id: "diagnostics", label: "Diagnostics" },
   { id: "hud", label: "Holographic HUD" },
 ];
@@ -668,10 +668,26 @@ export function SettingsSecurityPanel({
                   />
                   {d.label}
                 </span>
-                <span className="font-mono text-[10px] text-muted-foreground">{d.note}</span>
+                <span className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] text-muted-foreground">{d.note}</span>
+                  {d.label === "Gemini Brain API" && !d.ok && (
+                    <button
+                      type="button"
+                      onClick={() => setTab("providers")}
+                      className="rounded border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 hover:bg-amber-400/20"
+                    >
+                      ADD KEY →
+                    </button>
+                  )}
+                </span>
               </li>
             ))}
           </ul>
+          <p className="mt-2 text-[10px] text-muted-foreground">
+            Add or verify your Gemini key in the <strong>API Keys &amp; Doctor</strong> tab — paste
+            it, the doctor calls Google to verify, and a valid key installs server-side
+            automatically.
+          </p>
         </section>
       )}
 

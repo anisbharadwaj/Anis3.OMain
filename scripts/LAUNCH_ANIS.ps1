@@ -25,7 +25,7 @@ if (-not (Test-PortUp $port)) {
         Write-Host "    npm was not found. Install Node.js LTS from https://nodejs.org first." -ForegroundColor Red
         exit 1
     }
-    Start-Process -FilePath $npm.Source -ArgumentList "run dev -- --port $port --strictPort" -WorkingDirectory $repoRoot -WindowStyle Minimized
+    Start-Process -FilePath $npm.Source -ArgumentList "run dev -- --host --port $port --strictPort" -WorkingDirectory $repoRoot -WindowStyle Minimized
     $serverStartedByUs = $true
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 1

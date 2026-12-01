@@ -54,3 +54,79 @@ export function drawQrToCanvas(
   }
   return modules;
 }
+
+// ---------------------------------------------------------------------------
+// LAN address resolution — the QR must NOT contain "localhost": on the phone
+// that address means the phone itself. The phone needs the PC's LAN IPv4.
+// ---------------------------------------------------------------------------
+
+export const PRIVATE_IPV4_RE =
+  /^(?:10\.(?:\d{1,3}\.){2}\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
+
+/**
+ * Picks the first private LAN IPv4 from raw ICE candidate strings.
+ * mDNS-obfuscated candidates ("...xxxx.local") contain no IPv4 and are
+ * skipped automatically.
+ */
+export function extractPrivateIpv4(candidates: string[]): string | null {
+  for (const raw of candidates) {
+    const m = raw.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+    const ip = m?.[1];
+    if (ip && PRIVATE_IPV4_RE.test(ip)) return ip;
+  }
+  return null;
+}
+
+/**
+ * Best-effort LAN IP auto-detection via a WebRTC ICE probe. Browsers may
+ * return mDNS names instead of real IPs (Chrome/Edge over http), in which
+ * case this resolves to null and the UI falls back to manual IP entry.
+ */
+export async function detectLanIpv4(timeoutMs = 2500): Promise<string | null> {
+  if (typeof RTCPeerConnection === "undefined") return null;
+  const ips = new Set<string>();
+  let pc: RTCPeerConnection | null = null;
+  try {
+    pc = new RTCPeerConnection({ iceServers: [] });
+    pc.createDataChannel("anis-lan-probe");
+  } catch {
+    return null;
+  }
+  const conn = pc;
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    const finish = (value: string | null) => {
+      if (settled) return;
+      settled = true;
+      try {
+        conn.close();
+      } catch {
+        /* already closed */
+      }
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(extractPrivateIpv4([...ips])), timeoutMs);
+    conn.onicecandidate = (e) => {
+      if (!e.candidate) {
+        clearTimeout(timer);
+        finish(extractPrivateIpv4([...ips]));
+        return;
+      }
+      ips.add(e.candidate.candidate);
+    };
+    conn
+      .createOffer()
+      .then((offer) => conn.setLocalDescription(offer))
+      .catch(() => {
+        clearTimeout(timer);
+        finish(extractPrivateIpv4([...ips]));
+      });
+  });
+}
+
+/** Builds the phone-reachable origin for a given LAN IP and server port. */
+export function lanOrigin(ip: string, port: string): string {
+  const clean = ip.trim();
+  const p = port.trim() || "80";
+  return `http://${clean}:${p}`;
+}
