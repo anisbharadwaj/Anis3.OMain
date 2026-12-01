@@ -206,3 +206,20 @@ Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passi
 6. The QR encodes a LAN URL — phone and PC must share the Wi-Fi network; remote pairing would need an authenticated relay (not built).
 7. LAN IP auto-detection relies on WebRTC ICE candidates; Chrome/Edge over plain http may hide LAN IPs behind mDNS names, in which case the owner types the PC's IPv4 (from `ipconfig`) into the companion panel once — it is remembered.
 8. The dev server must be started with `--host` (the launcher and the in-app guidance do this) and Windows Firewall must allow Node.js on private networks, otherwise the phone cannot reach the PC.
+
+## Focus Guardian + stale-checkout self-check (upgrade 8, v3.2.0)
+
+| # | Feature | Status | Evidence |
+|---|---|---|---|
+| F1 | Focus Guardian Pomodoro engine (optional mode 17) | IMPLEMENTED AND TESTED | `src/lib/anis/focus.ts`: focus→break→idle state machine, pause/resume with exact remaining-time math, day rollover resets the daily counter, config clamping (5–120/1–60/1–20), 0–1 progress ratio; 15 unit tests in `src/test/anis-focus.test.ts` |
+| F2 | Strict-parent guardian voice | IMPLEMENTED AND TESTED | `guardianLine(kind, sessions, strict)` — deterministic, mode-dependent banks (firm vs calm), never empty, tested |
+| F3 | Session history + daily goal | IMPLEMENTED AND TESTED | `appendHistory`/`sessionsOn` (30-day cap), 7-day bar chart in `FocusPanel.tsx`, localStorage-only (honest storage note in UI) |
+| F4 | Focus mode wiring | IMPLEMENTED AND TESTED | Mode `focus` registered in `OPTIONAL_MODES` (modes-for-optional test updated 16→17); voice commands: "open focus guardian / focus timer / pomodoro / force me to study"; renders via Dashboard mode switch |
+| F5 | Stale-checkout self-check card | IMPLEMENTED AND TESTED | Settings now always shows "RUNNING VERSION" with the release version and exact `git pull` + full-restart instructions — the recurring "empty tab / old app" failure on the owner's laptop is a stale checkout, not missing code (repo `index.html` title is "ANIS 3.0 — AI Assistant"; any other title = old code) |
+| F6 | PC-lock enforcement in strict mode | NOT IMPLEMENTED (BY DESIGN) | Locking Windows from a browser is not possible without the local bridge + owner approval per action; the UI states this honestly instead of pretending |
+
+## Known limitations (upgrade 8)
+
+1. Focus Guardian stores sessions/config in this browser's localStorage only — clearing site data clears history; no cloud sync.
+2. Strict mode changes tone and reminders; it cannot lock the PC or block apps (needs the local bridge with per-action owner approval).
+3. Desktop notifications for phase completion require the owner to grant Notification permission once (requested on first START).
