@@ -473,8 +473,24 @@ export function Dashboard() {
             const payload = line.slice(6).trim();
             if (payload === "[DONE]") break;
             try {
-              const parsed = JSON.parse(payload) as { delta?: string; error?: string };
+              const parsed = JSON.parse(payload) as {
+                delta?: string;
+                error?: string;
+                provider?: string;
+                model?: string;
+                fellBack?: boolean;
+              };
               if (parsed.error) throw new Error(parsed.error);
+              if (parsed.provider) {
+                logAction(
+                  `Reply via ${parsed.provider}${parsed.model ? ` (${parsed.model})` : ""}`,
+                );
+                if (parsed.fellBack) {
+                  toast.info(
+                    `Answered via ${parsed.provider} — your preferred provider was unavailable. Check Settings → Diagnostics for the exact reason.`,
+                  );
+                }
+              }
               if (parsed.delta) {
                 fullReply += parsed.delta;
                 setMessages((prev) =>
