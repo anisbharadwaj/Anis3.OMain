@@ -4,6 +4,9 @@
 // success. No power actions (shutdown/restart/lock/sleep) are planned here.
 // Supports filler words ("ok please open youtube") and chained commands
 // ("open youtube and then open notepad", "type hello then press enter").
+// Consent rule: normal work (apps, sites, typing, keys, window focus/close)
+// runs freely on the owner's command; only system-state changes (opening
+// Settings pages) need consent.
 
 export interface ActuatorStep {
   action: string;
@@ -15,7 +18,7 @@ export interface ActuatorStep {
 const BRIDGE_URL = "http://127.0.0.1:8770";
 const PAIR_TIMEOUT_MS = 10_000;
 const ACTION_TIMEOUT_MS = 30_000;
-const MAX_STEPS = 5;
+const MAX_STEPS = 10;
 
 const APPS: Array<[RegExp, string]> = [
   [/^(notepad|note pad)$/, "notepad.exe"],
@@ -151,7 +154,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
           action: "app.launch",
           params: { target: exe },
           say: `Launching ${exe}`,
-          needsConsent: true,
+          needsConsent: false,
         });
         return steps;
       }
@@ -172,7 +175,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
         action: "input.type",
         params: { text },
         say: `Typing ${text.length} character(s) into the active window`,
-        needsConsent: true,
+        needsConsent: false,
       });
       return steps;
     }
@@ -186,7 +189,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
         action: "input.keys",
         params: { sequence: seq },
         say: "Pressing the requested keys",
-        needsConsent: true,
+        needsConsent: false,
       });
       return steps;
     }
@@ -197,7 +200,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
       action: "window.close",
       params: {},
       say: "Closing the active window",
-      needsConsent: true,
+      needsConsent: false,
     });
     return steps;
   }
@@ -210,7 +213,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
         action: "window.focus",
         params: { title },
         say: `Focusing the window "${title}"`,
-        needsConsent: true,
+        needsConsent: false,
       });
       return steps;
     }
@@ -292,7 +295,35 @@ async function bridgeCall(step: ActuatorStep): Promise<BridgeResponse> {
   }
 }
 
+const STATUS_RE =
+  /^(?:what(?:'s| is|s)\s+(?:open|running)|what\s+apps?(?:\s+are\s+open)?|open\s+apps?|running\s+apps?|list\s+(?:windows|apps)|show\s+(?:open\s+)?windows)$/i;
+
+async function windowStatus(): Promise<string | null> {
+  if (!sessionToken) {
+    const pairing = process.env["ANIS_BRIDGE_PAIRING_TOKEN"] ?? "";
+    if (!pairing) return null;
+    if (!(await pairBridge(pairing))) return null;
+  }
+  const res = await bridgeCall({ action: "window.list.read", params: {}, say: "", needsConsent: false });
+  const windows = res.data && typeof res.data === "object" && Array.isArray((res.data as { windows?: unknown }).windows)
+    ? ((res.data as { windows: string[] }).windows as string[])
+    : [];
+  if (res.data && typeof res.data.error === "string") {
+    return `[FAILED] I could not read the window list - ${res.data.error}`;
+  }
+  if (!res.ok || windows.length === 0) {
+    return res.ok
+      ? "[OK] No visible app windows right now."
+      : "[FAILED] I could not read the window list from the bridge.";
+  }
+  return `[OK] ${windows.length} visible window(s): ${windows.slice(0, 25).join(", ")}`;
+}
+
 export async function tryAction(input: string): Promise<string | null> {
+  if (STATUS_RE.test(input.trim())) {
+    return await windowStatus();
+  }
+
   const steps = planActions(input);
   if (!steps || steps.length === 0) return null;
 
@@ -312,9 +343,12 @@ export async function tryAction(input: string): Promise<string | null> {
 
   for (const step of steps) {
     if (step.needsConsent && !full) {
-      return `[CONSENT NEEDED] "${step.say}" acts on your PC beyond opening a web page. Set ANIS_ACTUATOR_FULL=1 in .env once to give standing consent, then restart ANIS.`;
+      return `[CONSENT NEEDED] "${step.say}" changes system settings, so I need your permission first. Set ANIS_ACTUATOR_FULL=1 in .env once to give standing consent, then restart ANIS.`;
     }
-    const res = await bridgeCall(step);
+    let res = await bridgeCall(step);
+    if (!res.ok && (step.action === "input.type" || step.action === "input.keys")) {
+      res = await bridgeCall(step);
+    }
     if (!res.ok) {
       if (res.status === 401) {
         resetBridgeSession();
