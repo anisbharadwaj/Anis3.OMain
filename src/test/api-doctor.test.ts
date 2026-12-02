@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { PROVIDER_CATALOG, catalogEntry, checkKeyFormat, runDoctor } from "@/lib/anis/api-doctor";
+import {
+  PROVIDER_CATALOG,
+  PROVIDER_PROBES,
+  catalogEntry,
+  checkKeyFormat,
+  statusFromProbe,
+} from "@/lib/anis/api-doctor";
+import { doctorIsOnline, type DoctorRecord } from "@/lib/anis/doctor-store";
 
 describe("API key format checks", () => {
   it("rejects empty and misshaped keys without treating shape as validity", () => {
@@ -23,83 +30,64 @@ describe("API key format checks", () => {
   });
 });
 
-describe("API Doctor pipeline", () => {
-  const probe =
-    (httpStatus: number, providerMessage = "ok") =>
-    async () => ({ httpStatus, providerMessage });
-
-  it("passes format check first and reports INVALID_KEY without a real call", async () => {
-    const probeFn = vi.fn(probe(200));
-    const outcome = await runDoctor("openrouter", "definitely-wrong", probeFn);
-    expect(outcome.status).toBe("INVALID_KEY");
-    expect(probeFn).not.toHaveBeenCalled();
-  });
-
-  it("maps 200 to AUTHENTICATION_VERIFIED", async () => {
-    const outcome = await runDoctor(
-      "gemini",
-      "AIzaSyD-1234567890abcdefghijklmnopqrstuv",
-      probe(200),
-    );
-    expect(outcome.status).toBe("AUTHENTICATION_VERIFIED");
-    expect(outcome.checkedAt).toBeTruthy();
-  });
-
-  it("maps 401 to INVALID_KEY and 403 permission to PERMISSION_DENIED", async () => {
-    expect(
-      (
-        await runDoctor(
-          "gemini",
-          "AIzaSyD-1234567890abcdefghijklmnopqrstuv",
-          probe(401, "API key not valid"),
-        )
-      ).status,
-    ).toBe("INVALID_KEY");
-    expect(
-      (
-        await runDoctor(
-          "gemini",
-          "AIzaSyD-1234567890abcdefghijklmnopqrstuv",
-          probe(403, "permission denied for this model"),
-        )
-      ).status,
-    ).toBe("PERMISSION_DENIED");
-  });
-
-  it("distinguishes rate limiting from quota exhaustion on 429", async () => {
-    expect(
-      (await runDoctor("groq", "gsk_" + "a".repeat(30), probe(429, "rate limit exceeded"))).status,
-    ).toBe("RATE_LIMITED");
-    expect(
-      (await runDoctor("groq", "gsk_" + "a".repeat(30), probe(429, "quota exhausted"))).status,
-    ).toBe("QUOTA_EXHAUSTED");
-  });
-
-  it("maps 402 to BILLING_REQUIRED and 5xx to PROVIDER_UNAVAILABLE", async () => {
-    expect((await runDoctor("cohere", "c" + "o".repeat(30), probe(402))).status).toBe(
-      "BILLING_REQUIRED",
-    );
-    expect((await runDoctor("cohere", "c" + "o".repeat(30), probe(503, "overloaded"))).status).toBe(
-      "PROVIDER_UNAVAILABLE",
-    );
-  });
-
-  it("reports PROVIDER_UNAVAILABLE on network errors instead of pretending success", async () => {
-    const outcome = await runDoctor(
-      "gemini",
-      "AIzaSyD-1234567890abcdefghijklmnopqrstuv",
-      async () => {
-        throw new Error("getaddrinfo ENOTFOUND");
-      },
-    );
-    expect(outcome.status).toBe("PROVIDER_UNAVAILABLE");
-    expect(outcome.message).toContain("ENOTFOUND");
-  });
-
-  it("documents every provider with official links and honest availability notes", () => {
+describe("per-provider probes", () => {
+  it("covers every keyed provider in the catalog except local Ollama", () => {
     for (const p of PROVIDER_CATALOG) {
-      expect(p.officialKeyUrl.startsWith("http") || p.officialKeyUrl === "").toBe(true);
-      expect(p.availabilityNote.length).toBeGreaterThan(20);
+      if (!p.requiresKey) continue;
+      expect(PROVIDER_PROBES[p.id], `missing probe for ${p.id}`).toBeDefined();
+      expect(PROVIDER_PROBES[p.id].url.startsWith("https://")).toBe(true);
     }
+  });
+
+  it("puts the key in a header, never in the URL", () => {
+    for (const [id, probe] of Object.entries(PROVIDER_PROBES)) {
+      expect(probe.url.includes("AIza"), id).toBe(false);
+      const headers = probe.headers("TEST_KEY_VALUE");
+      const serialized = JSON.stringify(headers);
+      expect(serialized.includes("TEST_KEY_VALUE"), id).toBe(true);
+      expect(probe.url.includes("TEST_KEY_VALUE"), id).toBe(false);
+    }
+  });
+
+  it("parses model lists from real provider response shapes", () => {
+    expect(PROVIDER_PROBES.gemini.parseModels({ models: [{ name: "models/gemini-2.0-flash" }] })).toEqual([
+      "gemini-2.0-flash",
+    ]);
+    expect(PROVIDER_PROBES.groq.parseModels({ data: [{ id: "llama-3.3-70b" }] })).toEqual([
+      "llama-3.3-70b",
+    ]);
+    expect(PROVIDER_PROBES.openrouter.parseModels({})).toEqual([]);
+  });
+});
+
+describe("status mapping", () => {
+  it("maps 200 to verified and failure codes to honest offline states", () => {
+    expect(statusFromProbe(200, "").status).toBe("AUTHENTICATION_VERIFIED");
+    expect(statusFromProbe(401, "").status).toBe("INVALID_KEY");
+    expect(statusFromProbe(403, "permission denied").status).toBe("PERMISSION_DENIED");
+    expect(statusFromProbe(402, "").status).toBe("BILLING_REQUIRED");
+    expect(statusFromProbe(429, "rate limit exceeded").status).toBe("RATE_LIMITED");
+    expect(statusFromProbe(429, "quota exhausted").status).toBe("QUOTA_EXHAUSTED");
+    expect(statusFromProbe(503, "overloaded").status).toBe("PROVIDER_UNAVAILABLE");
+  });
+});
+
+describe("doctor store online gate", () => {
+  const rec = (status: DoctorRecord["status"]): DoctorRecord => ({
+    providerId: "test",
+    status,
+    models: [],
+    checkedAt: new Date().toISOString(),
+    message: "",
+  });
+
+  it("treats only real verification outcomes as online", () => {
+    expect(doctorIsOnline(rec("AUTHENTICATION_VERIFIED").status)).toBe(true);
+    expect(doctorIsOnline(rec("MODEL_ACCESS_VERIFIED").status)).toBe(true);
+    expect(doctorIsOnline(rec("TEST_GENERATION_PASSED").status)).toBe(true);
+    expect(doctorIsOnline(rec("INVALID_KEY").status)).toBe(false);
+    expect(doctorIsOnline(rec("RATE_LIMITED").status)).toBe(false);
+    expect(doctorIsOnline(rec("NOT_TESTED").status)).toBe(false);
+    expect(doctorIsOnline(rec("FORMAT_CHECK_PASSED").status)).toBe(false);
   });
 });

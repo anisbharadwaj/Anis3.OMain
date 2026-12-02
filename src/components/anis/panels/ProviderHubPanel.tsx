@@ -1,8 +1,9 @@
 // ANIS 3.0 — Provider Hub: API Manager + API Doctor UI.
-// Ollama health comes from a real probe of the local server (via /api/ollama).
-// Gemini key verification calls the hardened gemini-brain Edge Function.
-// Keys are never stored client-side; the owner token lives in sessionStorage
-// only for the current tab session and is never persisted.
+// Every keyed provider is verified with a REAL call through the same-origin
+// /api/doctor route (server-side probes from api-doctor.ts). A provider shows
+// ONLINE only after the provider itself accepted the key; Ollama shows ONLINE
+// only when its local server actually answers. Keys are never stored client-side.
+// The owner token lives in sessionStorage only for the current tab session.
 
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -18,10 +19,17 @@ import {
 } from "lucide-react";
 import {
   checkKeyFormat,
+  catalogEntry,
   DOCTOR_STATUS_HELP,
   PROVIDER_CATALOG,
   type DoctorStatus,
 } from "@/lib/anis/api-doctor";
+import {
+  doctorIsOnline,
+  loadDoctorRecords,
+  saveDoctorRecord,
+  type DoctorRecord,
+} from "@/lib/anis/doctor-store";
 
 interface OllamaStatus {
   reachable: boolean;
@@ -36,16 +44,18 @@ interface GeminiStatus {
 }
 
 const OWNER_TOKEN_KEY = "anis3_owner_token_session";
+const KEYED_PROVIDERS = PROVIDER_CATALOG.filter((p) => p.requiresKey);
 
 export function ProviderHubPanel() {
   const [ollama, setOllama] = useState<OllamaStatus | null>(null);
   const [gemini, setGemini] = useState<GeminiStatus | null>(null);
   const [busy, setBusy] = useState<string>("");
   const [message, setMessage] = useState<string>("");
-  const [newKey, setNewKey] = useState("");
+  const [geminiKey, setGeminiKey] = useState("");
   const [ownerToken, setOwnerToken] = useState("");
-  const [doctorStatus, setDoctorStatus] = useState<DoctorStatus>("NOT_TESTED");
-  const [doctorMsg, setDoctorMsg] = useState("");
+  const [newKeyProvider, setNewKeyProvider] = useState<string>("");
+  const [newKeyValue, setNewKeyValue] = useState("");
+  const [records, setRecords] = useState<Record<string, DoctorRecord>>({});
 
   const probeOllama = useCallback(async () => {
     setBusy("ollama");
@@ -63,19 +73,16 @@ export function ProviderHubPanel() {
   const probeGemini = useCallback(async () => {
     setBusy("gemini");
     try {
+      const { SUPABASE_CONFIGURED } = await import("@/lib/supabase");
+      if (!SUPABASE_CONFIGURED) {
+        setGemini({ configured: false, models: [] });
+        return;
+      }
       const { brain } = await import("@/lib/supabase");
       const s = await brain.status();
       setGemini(s);
-      setDoctorStatus(s.configured ? "AUTHENTICATION_VERIFIED" : "NOT_CONFIGURED");
-      setDoctorMsg(
-        s.configured
-          ? `Key verified server-side. ${s.models.length} models available.`
-          : "No Gemini key stored.",
-      );
-    } catch (e) {
+    } catch {
       setGemini({ configured: false, models: [] });
-      setDoctorStatus("PROVIDER_UNAVAILABLE");
-      setDoctorMsg(e instanceof Error ? e.message : "Gemini brain unreachable.");
     } finally {
       setBusy("");
     }
@@ -83,77 +90,92 @@ export function ProviderHubPanel() {
 
   useEffect(() => {
     void probeOllama();
-    void (async () => {
-      const { SUPABASE_CONFIGURED } = await import("@/lib/supabase");
-      if (!SUPABASE_CONFIGURED) {
-        setGemini({ configured: false, models: [] });
-        setDoctorStatus("PROVIDER_UNAVAILABLE");
-        setDoctorMsg(
-          "CLOUD NOT CONFIGURED — this app was started without a .env. Create .env with VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then stop the dev server and run npm run dev again (Vite reads .env only at startup).",
-        );
-        return;
-      }
-      void probeGemini();
-    })();
+    void probeGemini();
+    setRecords(loadDoctorRecords());
     setOwnerToken(window.sessionStorage.getItem(OWNER_TOKEN_KEY) ?? "");
   }, [probeGemini, probeOllama]);
 
-  const addAndActivateKey = async () => {
-    const key = newKey.trim();
+  const verifyProviderKey = async (providerId: string) => {
+    const entry = catalogEntry(providerId);
+    const isGemini = providerId === "gemini";
+    const key = (isGemini ? geminiKey : newKeyValue).trim();
+    setMessage("");
+    if (!entry) return;
+
     if (!key) {
-      setMessage("Paste a key first. Create it yourself at aistudio.google.com/api-keys.");
+      setMessage(
+        `Paste your ${entry.label} key first. Create it yourself at the provider's official key page — ANIS never generates keys.`,
+      );
       return;
     }
-    setBusy("activate");
-    setMessage("");
+
+    // Step 1 — local format check (never proof of validity, never logged).
+    const fmt = checkKeyFormat(providerId, key);
+    if (!fmt.ok) {
+      setRecords((r) => ({
+        ...r,
+        [providerId]: {
+          providerId,
+          status: "INVALID_KEY",
+          models: [],
+          checkedAt: new Date().toISOString(),
+          message: fmt.reason ?? "Format check failed.",
+        },
+      }));
+      setMessage("Nothing was verified — fix the key and try again.");
+      return;
+    }
+
+    setBusy(`verify:${providerId}`);
     try {
-      const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
-      if (!SUPABASE_CONFIGURED) {
-        setDoctorStatus("PROVIDER_UNAVAILABLE");
-        setDoctorMsg(
-          "CLOUD NOT CONFIGURED — create .env (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) and restart the dev server before adding a key.",
-        );
-        return;
-      }
-      setDoctorStatus("FORMAT_CHECK_PASSED");
-      setDoctorMsg("Step 1/3 — key format looks right. Asking Google to validate it…");
-      const fmt = checkKeyFormat("gemini", key);
-      if (!fmt.ok) {
-        setDoctorStatus("INVALID_KEY");
-        setDoctorMsg(fmt.reason ?? "Key format not recognized.");
-        setMessage("Nothing was stored — fix the key and try again.");
-        return;
-      }
-      const v = await brain.verify(key, ownerToken || undefined);
-      if (!v.ok) {
-        setDoctorStatus("INVALID_KEY");
-        setDoctorMsg(v.error ?? "Google rejected this key.");
+      // Step 2 — real validation call from the trusted server.
+      const res = await fetch("/api/doctor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerId, key }),
+      });
+      const data = (await res.json()) as {
+        status: DoctorStatus;
+        message: string;
+        models?: string[];
+      };
+      const rec: DoctorRecord = {
+        providerId,
+        status: data.status,
+        models: data.models ?? [],
+        checkedAt: new Date().toISOString(),
+        message: data.message,
+      };
+      setRecords((r) => ({ ...r, [providerId]: rec }));
+      saveDoctorRecord(rec);
+
+      if (doctorIsOnline(rec.status)) setMessage(`${entry.label}: doctor verified — ONLINE.`);
+
+      // Gemini additionally installs the verified key server-side so chat can use it.
+      if (isGemini && doctorIsOnline(rec.status)) {
+        const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
+        if (!SUPABASE_CONFIGURED) {
+          setMessage(
+            "Key verified with Google, but the cloud vault is not configured in this environment, so it cannot be installed for chat yet.",
+          );
+          return;
+        }
+        const s = await brain.setKey(key, ownerToken || undefined);
+        if (!s.ok) {
+          setMessage(s.error ?? "Key verified but the server refused to store it.");
+          return;
+        }
+        setMessage("Key verified by Google and stored server-side. ANIS will now use Gemini.");
+        setGeminiKey("");
+        await probeGemini();
+      } else if (isGemini) {
         setMessage("Nothing was stored — the doctor rejected the key.");
-        return;
+      } else {
+        setNewKeyValue("");
+        setNewKeyProvider("");
       }
-      setDoctorStatus("AUTHENTICATION_VERIFIED");
-      setDoctorMsg(
-        `Step 2/3 — Google accepted the key (${v.models?.length ?? 0} models accessible). Installing it server-side…`,
-      );
-      const s = await brain.setKey(key, ownerToken || undefined);
-      if (!s.ok) {
-        setMessage(s.error ?? "Key verified but the server refused to store it.");
-        return;
-      }
-      setDoctorStatus("AUTHENTICATION_VERIFIED");
-      setDoctorMsg(`Key verified and installed. ${s.models?.length ?? 0} models available.`);
-      setMessage("Key verified by Google and stored server-side. ANIS will now use Gemini.");
-      setNewKey("");
-      await probeGemini();
     } catch (e) {
-      const m = e instanceof Error ? e.message : "Activation failed.";
-      setDoctorStatus("PROVIDER_UNAVAILABLE");
-      setDoctorMsg(m);
-      setMessage(
-        m.includes("Failed to fetch")
-          ? "Gemini Brain unreachable — check VITE_SUPABASE_URL in .env, that the Supabase project is ACTIVE, and that your origin (both localhost:8080 and 127.0.0.1:8080) is in ANIS_ALLOWED_ORIGINS, then restart the dev server."
-          : "",
-      );
+      setMessage(e instanceof Error ? e.message : "Verification request failed.");
     } finally {
       setBusy("");
     }
@@ -162,17 +184,28 @@ export function ProviderHubPanel() {
   const removeKey = async () => {
     setBusy("remove");
     try {
-      const { brain } = await import("@/lib/supabase");
-      await brain.removeKey(ownerToken || undefined);
-      setMessage("Key removed from the server.");
-      setDoctorStatus("NOT_CONFIGURED");
-      setDoctorMsg("");
+      const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
+      if (SUPABASE_CONFIGURED) {
+        await brain.removeKey(ownerToken || undefined);
+        setMessage("Key removed from the server.");
+      } else {
+        setMessage("Cloud vault not configured — nothing to remove.");
+      }
+      setDoctorRecordCleared("gemini");
       await probeGemini();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Remove failed.");
     } finally {
       setBusy("");
     }
+  };
+
+  const setDoctorRecordCleared = (providerId: string) => {
+    setRecords((r) => {
+      const next = { ...r };
+      delete next[providerId];
+      return next;
+    });
   };
 
   const testOllamaModel = async (model: string) => {
@@ -198,6 +231,52 @@ export function ProviderHubPanel() {
     } finally {
       setBusy("");
     }
+  };
+
+  const renderBadge = (providerId: string) => {
+    const rec = records[providerId];
+    if (!rec)
+      return (
+        <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 font-mono text-[9px] text-muted-foreground">
+          NOT TESTED
+        </span>
+      );
+    const online = doctorIsOnline(rec.status);
+    return (
+      <span
+        className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9px] ${
+          online
+            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+            : "border-rose-500/40 bg-rose-500/10 text-rose-300"
+        }`}
+      >
+        {online ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+        {online ? "ONLINE" : "OFFLINE"} · {rec.status}
+      </span>
+    );
+  };
+
+  const renderDoctorDetail = (providerId: string) => {
+    const rec = records[providerId];
+    if (!rec) return null;
+    const when = new Date(rec.checkedAt).toLocaleString();
+    return (
+      <div className="mt-2 rounded-lg border border-border/60 bg-secondary/20 p-2.5">
+        <div className="font-mono text-[11px] font-bold text-foreground">
+          API DOCTOR: {rec.status}
+        </div>
+        <div className="mt-0.5 text-[11px] text-muted-foreground">
+          {rec.message || DOCTOR_STATUS_HELP[rec.status]}
+        </div>
+        {rec.models.length > 0 && (
+          <div className="mt-1 font-mono text-[10px] text-cyan-300">
+            {rec.models.length} models accessible — e.g. {rec.models.slice(0, 4).join(", ")}
+            {rec.models.length > 4 ? ", …" : ""}
+          </div>
+        )}
+        <div className="mt-0.5 font-mono text-[9px] text-muted-foreground">Checked {when}</div>
+      </div>
+    );
   };
 
   return (
@@ -226,7 +305,7 @@ export function ProviderHubPanel() {
           <>
             <p className="mb-2 flex items-center gap-1.5 text-xs text-emerald-300">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Server responding at {ollama.baseUrl} — {ollama.models?.length ?? 0} model(s)
+              ONLINE — server responding at {ollama.baseUrl} — {ollama.models?.length ?? 0} model(s)
               installed.
             </p>
             <div className="grid gap-1.5 sm:grid-cols-3">
@@ -261,7 +340,7 @@ export function ProviderHubPanel() {
         )}
       </div>
 
-      {/* Gemini — owner key */}
+      {/* Gemini — owner key, server-held after verification */}
       <div className="hud-card p-4">
         <div className="mb-2 flex items-center gap-2">
           <KeyRound className="h-4 w-4 text-primary" />
@@ -279,6 +358,19 @@ export function ProviderHubPanel() {
             )}
           </button>
         </div>
+        <div className="mb-2 flex items-center gap-2">
+          {gemini?.configured ? (
+            <p className="flex items-center gap-1.5 text-xs text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" /> Key verified — {gemini.models.length} models
+              available. ANIS is using Gemini.
+            </p>
+          ) : (
+            <p className="flex items-center gap-1.5 text-xs text-slate-400">
+              <XCircle className="h-3.5 w-3.5" /> No working key stored on the server.
+            </p>
+          )}
+          {renderBadge("gemini")}
+        </div>
         <p className="mb-2 text-xs text-muted-foreground">
           Create the key yourself in your own Google account at{" "}
           <a
@@ -292,33 +384,23 @@ export function ProviderHubPanel() {
           . ANIS never generates or guesses credentials. Free-tier terms may permit Google to use
           submitted content — do not assume unlimited usage.
         </p>
-        {gemini?.configured ? (
-          <p className="mb-2 flex items-center gap-1.5 text-xs text-emerald-300">
-            <ShieldCheck className="h-3.5 w-3.5" /> Key verified — {gemini.models.length} models
-            available.
-          </p>
-        ) : (
-          <p className="mb-2 flex items-center gap-1.5 text-xs text-slate-400">
-            <XCircle className="h-3.5 w-3.5" /> No working key stored on the server.
-          </p>
-        )}
         <div className="flex flex-wrap gap-2">
           <input
             type="password"
-            value={newKey}
-            onChange={(e) => setNewKey(e.target.value)}
+            value={geminiKey}
+            onChange={(e) => setGeminiKey(e.target.value)}
             placeholder="Paste a new Gemini key…"
             className="min-w-48 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary"
           />
           <button
             type="button"
-            onClick={() => void addAndActivateKey()}
+            onClick={() => void verifyProviderKey("gemini")}
             disabled={busy !== ""}
             className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 font-mono text-[11px] text-cyan-300 transition-colors hover:bg-cyan-500/20 disabled:opacity-40"
           >
-            {busy === "activate"
-              ? "ACTIVATING…"
-              : "ADD & ACTIVATE KEY (doctor verifies + installs)"}
+            {busy === "verify:gemini"
+              ? "VERIFYING…"
+              : "VERIFY & ACTIVATE KEY (doctor verifies + installs)"}
           </button>
           <button
             type="button"
@@ -329,12 +411,14 @@ export function ProviderHubPanel() {
             {busy === "remove" ? "REMOVING…" : <Trash2 className="h-3.5 w-3.5" />}
           </button>
         </div>
+        {renderDoctorDetail("gemini")}
         <div className="mt-2">
           <label
             className="block font-mono text-[10px] text-muted-foreground"
             htmlFor="anis-owner-token"
           >
-            Owner token (required by the server for key management; kept in this tab session only)
+            Owner token (required by the server to install the key for chat; kept in this tab
+            session only)
           </label>
           <input
             id="anis-owner-token"
@@ -348,31 +432,24 @@ export function ProviderHubPanel() {
             className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-primary"
           />
         </div>
-        {doctorStatus !== "NOT_TESTED" && (
-          <div className="mt-2 rounded-lg border border-border/60 bg-secondary/20 p-2.5">
-            <div className="font-mono text-[11px] font-bold text-foreground">
-              API DOCTOR: {doctorStatus}
-            </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
-              {doctorMsg || DOCTOR_STATUS_HELP[doctorStatus]}
-            </div>
-          </div>
-        )}
         {message && <p className="mt-2 text-[11px] text-muted-foreground">{message}</p>}
       </div>
 
-      {/* Other providers — catalog with honest availability notes */}
+      {/* All other keyed providers — real doctor verification */}
       <div className="hud-card p-4">
-        <span className="hud-label">OTHER PROVIDERS — OFFICIAL KEY PAGES</span>
-        <p className="mb-2 mt-1 text-[11px] text-muted-foreground">
-          Keys for these providers are created in your own accounts. The API Doctor runs a real
-          validation call and reports quota/billing/permission states honestly. Free tiers change —
-          ANIS shows PRICE NOT VERIFIED when current pricing cannot be confirmed.
+        <span className="hud-label">OTHER PROVIDERS — VERIFY YOUR KEYS (API DOCTOR)</span>
+        <p className="mb-3 mt-1 text-[11px] text-muted-foreground">
+          Each provider is verified with a real validation call from the trusted server. A provider
+          shows ONLINE only when the provider itself accepts the key. Free tiers change — ANIS shows
+          PRICE NOT VERIFIED when current pricing cannot be confirmed.
         </p>
-        <div className="grid gap-1.5 sm:grid-cols-2">
-          {PROVIDER_CATALOG.filter((p) => p.id !== "ollama" && p.id !== "gemini").map((p) => (
-            <div key={p.id} className="rounded-lg border border-border/60 bg-secondary/20 p-2.5">
-              <div className="flex items-center gap-1.5">
+        <div className="flex flex-col gap-2">
+          {KEYED_PROVIDERS.filter((p) => p.id !== "gemini").map((p) => (
+            <div
+              key={p.id}
+              className="rounded-lg border border-border/60 bg-secondary/20 p-3"
+            >
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[11px] font-semibold text-foreground">
                   {p.label}
                 </span>
@@ -380,24 +457,40 @@ export function ProviderHubPanel() {
                   href={p.officialKeyUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="ml-auto inline-flex items-center gap-0.5 text-[10px] text-cyan-300 hover:text-cyan-200"
+                  className="inline-flex items-center gap-0.5 text-[10px] text-cyan-300 hover:text-cyan-200"
                 >
-                  Get key <ExternalLink className="h-2.5 w-2.5" />
+                  Get key at official page <ExternalLink className="h-2.5 w-2.5" />
                 </a>
+                {renderBadge(p.id)}
               </div>
               <p className="mt-1 text-[10px] text-muted-foreground">{p.availabilityNote}</p>
               <p className="mt-0.5 font-mono text-[9px] text-amber-300/80">
                 PRICE STATUS: {p.priceClassification}
               </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <input
+                  type="password"
+                  value={newKeyProvider === p.id ? newKeyValue : ""}
+                  onChange={(e) => {
+                    setNewKeyProvider(p.id);
+                    setNewKeyValue(e.target.value);
+                  }}
+                  onFocus={() => setNewKeyProvider(p.id)}
+                  placeholder={`Paste your ${p.label} key…`}
+                  className="min-w-40 flex-1 rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-primary"
+                />
+                <button
+                  type="button"
+                  disabled={busy !== ""}
+                  onClick={() => void verifyProviderKey(p.id)}
+                  className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 font-mono text-[10px] text-cyan-300 transition-colors hover:bg-cyan-500/20 disabled:opacity-40"
+                >
+                  {busy === `verify:${p.id}` ? "VERIFYING…" : "VERIFY KEY"}
+                </button>
+              </div>
+              {renderDoctorDetail(p.id)}
             </div>
           ))}
-        </div>
-        <div className="mt-2 rounded-lg border border-border/60 bg-secondary/20 p-2.5 text-[10px] text-muted-foreground">
-          The doctor pipeline for these providers is implemented in{" "}
-          <code>src/lib/anis/api-doctor.ts</code> and runs against a trusted backend once their key
-          routes are deployed to the gemini-brain function family. Status vocabulary: NOT CONFIGURED
-          → FORMAT CHECK PASSED → AUTHENTICATION VERIFIED → MODEL ACCESS VERIFIED → TEST GENERATION
-          PASSED.
         </div>
       </div>
     </div>

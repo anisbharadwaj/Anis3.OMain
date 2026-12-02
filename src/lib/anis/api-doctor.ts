@@ -191,7 +191,7 @@ export interface DoctorOutcome {
   message: string;
 }
 
-function statusFromProbe(
+export function statusFromProbe(
   httpStatus: number,
   providerMessage: string,
 ): { status: DoctorStatus; message: string } {
@@ -283,6 +283,82 @@ export async function runDoctor(
     };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Server-side probes — one real validation request per provider. These run on
+// the trusted server (same-origin /api/doctor route), never in the browser.
+// ---------------------------------------------------------------------------
+
+export interface ProviderProbeDefinition {
+  url: string;
+  headers: (key: string) => Record<string, string>;
+  /** Extract usable model names from a successful provider response. */
+  parseModels: (data: unknown) => string[];
+}
+
+function nameList(data: unknown, path: string[]): string[] {
+  let cur: unknown = data;
+  for (const key of path) {
+    if (typeof cur !== "object" || cur === null) return [];
+    cur = (cur as Record<string, unknown>)[key];
+  }
+  if (!Array.isArray(cur)) return [];
+  return cur
+    .map((m) =>
+      typeof m === "string"
+        ? m
+        : typeof (m as Record<string, unknown>)?.name === "string"
+          ? ((m as Record<string, unknown>).name as string)
+          : typeof (m as Record<string, unknown>)?.id === "string"
+            ? ((m as Record<string, unknown>).id as string)
+            : "",
+    )
+    .filter(Boolean);
+}
+
+export const PROVIDER_PROBES: Record<string, ProviderProbeDefinition> = {
+  gemini: {
+    url: "https://generativelanguage.googleapis.com/v1beta/models",
+    headers: (key) => ({ "x-goog-api-key": key }),
+    parseModels: (d) =>
+      nameList(d, ["models"])
+        .map((n) => n.replace(/^models\//, ""))
+        .filter((n) => n.includes("gemini")),
+  },
+  openrouter: {
+    // Dedicated key-inspection endpoint: 200 only for a valid key.
+    url: "https://openrouter.ai/api/v1/key",
+    headers: (key) => ({ Authorization: `Bearer ${key}` }),
+    parseModels: () => [],
+  },
+  groq: {
+    url: "https://api.groq.com/openai/v1/models",
+    headers: (key) => ({ Authorization: `Bearer ${key}` }),
+    parseModels: (d) => nameList(d, ["data"]),
+  },
+  cohere: {
+    url: "https://api.cohere.com/v1/models",
+    headers: (key) => ({ Authorization: `Bearer ${key}` }),
+    parseModels: (d) => nameList(d, ["models"]),
+  },
+  mistral: {
+    url: "https://api.mistral.ai/v1/models",
+    headers: (key) => ({ Authorization: `Bearer ${key}` }),
+    parseModels: (d) => nameList(d, ["data"]),
+  },
+  huggingface: {
+    url: "https://huggingface.co/api/whoami-v2",
+    headers: (key) => ({ Authorization: `Bearer ${key}` }),
+    parseModels: () => [],
+  },
+  // Cloudflare tokens are verified against the account-free token endpoint;
+  // model listing needs an account id, which the owner can add later.
+  cloudflare: {
+    url: "https://api.cloudflare.com/client/v4/user/tokens/verify",
+    headers: (key) => ({ Authorization: `Bearer ${key}` }),
+    parseModels: () => [],
+  },
+};
 
 /** Full status vocabulary for UI display, with honest explanations. */
 export const DOCTOR_STATUS_HELP: Record<DoctorStatus, string> = {

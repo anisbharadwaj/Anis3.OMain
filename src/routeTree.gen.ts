@@ -14,6 +14,7 @@ import { Route as CompanionRouteImport } from './routes/companion'
 import { Route as DownloadRouteImport } from './routes/download'
 import { Route as HologramRouteImport } from './routes/hologram'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
+import { Route as ApiDoctorRouteImport } from './routes/api/doctor'
 import { Route as ApiOllamaRouteImport } from './routes/api/ollama'
 
 const IndexRoute = IndexRouteImport.update({
@@ -41,6 +42,11 @@ const ApiChatRoute = ApiChatRouteImport.update({
   path: '/api/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDoctorRoute = ApiDoctorRouteImport.update({
+  id: '/api/doctor',
+  path: '/api/doctor',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiOllamaRoute = ApiOllamaRouteImport.update({
   id: '/api/ollama',
   path: '/api/ollama',
@@ -53,6 +59,7 @@ export interface FileRoutesByFullPath {
   '/download': typeof DownloadRoute
   '/hologram': typeof HologramRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/doctor': typeof ApiDoctorRoute
   '/api/ollama': typeof ApiOllamaRoute
 }
 export interface FileRoutesByTo {
@@ -61,6 +68,7 @@ export interface FileRoutesByTo {
   '/download': typeof DownloadRoute
   '/hologram': typeof HologramRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/doctor': typeof ApiDoctorRoute
   '/api/ollama': typeof ApiOllamaRoute
 }
 export interface FileRoutesById {
@@ -70,15 +78,28 @@ export interface FileRoutesById {
   '/download': typeof DownloadRoute
   '/hologram': typeof HologramRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/doctor': typeof ApiDoctorRoute
   '/api/ollama': typeof ApiOllamaRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/companion' | '/download' | '/hologram' | '/api/chat' | '/api/ollama'
+    | '/'
+    | '/companion'
+    | '/download'
+    | '/hologram'
+    | '/api/chat'
+    | '/api/doctor'
+    | '/api/ollama'
   fileRoutesByTo: FileRoutesByTo
   to:
-    '/' | '/companion' | '/download' | '/hologram' | '/api/chat' | '/api/ollama'
+    | '/'
+    | '/companion'
+    | '/download'
+    | '/hologram'
+    | '/api/chat'
+    | '/api/doctor'
+    | '/api/ollama'
   id:
     | '__root__'
     | '/'
@@ -86,6 +107,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/hologram'
     | '/api/chat'
+    | '/api/doctor'
     | '/api/ollama'
   fileRoutesById: FileRoutesById
 }
@@ -95,6 +117,7 @@ export interface RootRouteChildren {
   DownloadRoute: typeof DownloadRoute
   HologramRoute: typeof HologramRoute
   ApiChatRoute: typeof ApiChatRoute
+  ApiDoctorRoute: typeof ApiDoctorRoute
   ApiOllamaRoute: typeof ApiOllamaRoute
 }
 
@@ -135,6 +158,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiChatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/doctor': {
+      id: '/api/doctor'
+      path: '/api/doctor'
+      fullPath: '/api/doctor'
+      preLoaderRoute: typeof ApiDoctorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/ollama': {
       id: '/api/ollama'
       path: '/api/ollama'
@@ -151,6 +181,7 @@ const rootRouteChildren: RootRouteChildren = {
   DownloadRoute: DownloadRoute,
   HologramRoute: HologramRoute,
   ApiChatRoute: ApiChatRoute,
+  ApiDoctorRoute: ApiDoctorRoute,
   ApiOllamaRoute: ApiOllamaRoute,
 }
 export const routeTree = rootRouteImport
