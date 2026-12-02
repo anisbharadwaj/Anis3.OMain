@@ -453,8 +453,12 @@ export function Dashboard() {
         });
 
         if (!res.ok || !res.body) {
-          const errData = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errData.error || "Gemini Brain is temporarily unavailable.");
+          const errData = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            version?: string;
+          };
+          const base = errData.error || "Gemini Brain is temporarily unavailable.";
+          throw new Error(errData.version ? `${base} [server v${errData.version}]` : base);
         }
 
         const reader = res.body.getReader();
