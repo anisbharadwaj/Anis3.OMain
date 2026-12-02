@@ -218,7 +218,7 @@ export function SettingsSecurityPanel({
           SELF-CHECK — RUNNING VERSION: {ANIS_APP_VERSION}
         </div>
         <p className="mt-0.5 text-muted-foreground">
-          The current release is <strong>v3.2.2</strong>. If the version above is older, or the "API
+          The current release is <strong>v3.3.0</strong>. If the version above is older, or the "API
           Keys &amp; Doctor" tab below is missing, this laptop is running stale code. Fix in
           PowerShell:
         </p>

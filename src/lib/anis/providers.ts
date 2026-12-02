@@ -6,7 +6,14 @@
 // provider switching: the selected provider is always visible to the owner.
 
 export type ProviderId =
-  "ollama" | "gemini" | "openrouter" | "groq" | "cohere" | "cloudflare" | "lovable-gateway";
+  | "ollama"
+  | "gemini"
+  | "openrouter"
+  | "groq"
+  | "mistral"
+  | "cohere"
+  | "cloudflare"
+  | "lovable-gateway";
 
 export type ProviderHealth = "REACHABLE" | "UNREACHABLE" | "NOT_CONFIGURED" | "DEGRADED";
 
@@ -154,6 +161,52 @@ export class OllamaAdapter implements ProviderAdapter {
       outputTokens: data.eval_count ?? null,
       latencyMs: Date.now() - started,
     };
+  }
+}
+
+/**
+ * Errors that mean "this model could not LOAD on this machine" (out of RAM,
+ * backend allocation failure, loader crash) rather than "the server is
+ * down". For these it is worth trying another installed, smaller model.
+ */
+export function isModelLoadFailure(err: unknown): boolean {
+  if (!err || typeof err !== "object" || !("kind" in err)) return false;
+  const e = err as NormalizedProviderError;
+  if (e.kind !== "PROVIDER_UNAVAILABLE" && e.kind !== "UNKNOWN") return false;
+  return /allocat|loading model|load model|terminated|memory|llama[-_ ]?server/i.test(e.message);
+}
+
+/** Preference order for fallback: smaller models first. */
+const OLLAMA_FALLBACK_ORDER = ["llama3.2:3b", "qwen3:4b", "qwen2.5:7b"];
+
+export class OllamaResilientAdapter extends OllamaAdapter {
+  override async chat(options: ChatOptions): Promise<ChatResult> {
+    try {
+      return await super.chat(options);
+    } catch (err) {
+      if (options.signal?.aborted || !isModelLoadFailure(err)) throw err;
+      let installed: string[] = [];
+      try {
+        installed = await this.listModels();
+      } catch {
+        installed = [];
+      }
+      const preferred = [
+        ...OLLAMA_FALLBACK_ORDER.filter((m) => installed.includes(m)),
+        ...installed.filter((m) => !OLLAMA_FALLBACK_ORDER.includes(m)),
+      ].filter((m) => m && m !== options.model);
+      let lastError: unknown = err;
+      for (const model of preferred.slice(0, 3)) {
+        try {
+          return await super.chat({ ...options, model });
+        } catch (nextErr) {
+          if (options.signal?.aborted) throw nextErr;
+          lastError = nextErr;
+          if (!isModelLoadFailure(nextErr)) throw nextErr;
+        }
+      }
+      throw lastError;
+    }
   }
 }
 
@@ -346,20 +399,22 @@ export function brainEndpointConfig(input: {
   return { url, headers };
 }
 
+export interface BrainInvokeResult {
+  ok: boolean;
+  configured?: boolean | undefined;
+  models?: string[] | undefined;
+  text?: string | undefined;
+  error?: string | undefined;
+  status?: number | undefined;
+}
+
 export class GeminiBrainAdapter implements ProviderAdapter {
   id: ProviderId = "gemini";
   label = "Google Gemini (owner key, server-held)";
   requiresKey = true;
 
   constructor(
-    private readonly invokeFn: (body: Record<string, unknown>) => Promise<{
-      ok: boolean;
-      configured?: boolean;
-      models?: string[];
-      text?: string;
-      error?: string;
-      status?: number;
-    }>,
+    private readonly invokeFn: (body: Record<string, unknown>) => Promise<BrainInvokeResult>,
   ) {}
 
   async healthCheck(): Promise<ProviderHealth> {
@@ -387,6 +442,64 @@ export class GeminiBrainAdapter implements ProviderAdapter {
     return {
       text: res.text ?? "",
       provider: "gemini",
+      model: options.model,
+      inputTokens: null,
+      outputTokens: null,
+      latencyMs: Date.now() - started,
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Vault-backed OpenAI-compatible adapters (OpenRouter, Groq, Mistral) — call
+// the gemini-brain Edge Function's proxy op so the key stays in the server
+// vault and the browser/server code never handles the raw key value.
+// ---------------------------------------------------------------------------
+
+export const BRAIN_PROXY_PROVIDERS = ["openrouter", "groq", "mistral"] as const;
+
+export type BrainProxyProvider = (typeof BRAIN_PROXY_PROVIDERS)[number];
+
+export class BrainProxyAdapter implements ProviderAdapter {
+  id: ProviderId;
+  label: string;
+  requiresKey = true;
+
+  constructor(
+    id: BrainProxyProvider,
+    label: string,
+    private readonly invokeFn: (body: Record<string, unknown>) => Promise<BrainInvokeResult>,
+  ) {
+    this.id = id;
+    this.label = label;
+  }
+
+  async healthCheck(): Promise<ProviderHealth> {
+    const res = await this.invokeFn({ op: "status", provider: this.id }).catch(() => null);
+    if (!res) return "UNREACHABLE";
+    return res.configured ? "REACHABLE" : "NOT_CONFIGURED";
+  }
+
+  async listModels(): Promise<string[]> {
+    const res = await this.invokeFn({ op: "status", provider: this.id }).catch(() => null);
+    return res?.models ?? [];
+  }
+
+  async chat(options: ChatOptions): Promise<ChatResult> {
+    const started = Date.now();
+    const res = await this.invokeFn({
+      op: "proxy",
+      provider: this.id,
+      model: options.model,
+      system: options.system ?? "",
+      messages: options.messages.map((m) => ({ role: m.role, content: m.content })),
+    });
+    if (!res.ok) {
+      throw normalizeError(res.status ?? 502, res.error ?? "Vault proxy call failed.");
+    }
+    return {
+      text: res.text ?? "",
+      provider: this.id,
       model: options.model,
       inputTokens: null,
       outputTokens: null,

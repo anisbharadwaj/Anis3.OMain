@@ -1,43 +1,62 @@
 // ANIS 3.0 — Gemini brain edge function (hardened).
-// Holds the owner's Gemini API key server-side. The browser never sees the key.
+// Holds the owner's provider API keys server-side. The browser never sees keys.
 //
 // Security rules enforced here:
 //   1. Strict origin allowlist (no wildcard CORS). Configure the app origins
 //      in the ANIS_ALLOWED_ORIGINS function secret (comma-separated).
 //   2. Owner-only secret administration: setkey / removekey / verify require
 //      the ANIS_OWNER_TOKEN function secret in the x-anis-owner-token header.
-//   3. Gemini key is sent in the x-goog-api-key header, never in the URL.
-//   4. No key values are returned or logged.
+//   3. Keys travel only in auth headers, never in URLs, and are never
+//      returned or logged.
 //
 // Routes:
-//   POST { op: "status" }                              -> is key configured + model list
-//   POST { op: "verify", key }        [owner]          -> verify a candidate key
-//   POST { op: "setkey", key }        [owner]          -> store key (validated first)
-//   POST { op: "removekey" }          [owner]          -> delete key
-//   POST { op: "chat", model, messages, system }        -> non-streamed reply (JSON)
-//   POST { op: "chat_stream", ... }                     -> SSE stream of text chunks
+//   POST { op: "status", provider? }                       -> is key configured + model list
+//   POST { op: "verify", key, provider? }        [owner]   -> verify a candidate key
+//   POST { op: "setkey", key, provider? }        [owner]   -> store key (validated first)
+//   POST { op: "removekey", provider? }          [owner]   -> delete key
+//   POST { op: "chat", model, messages, system }           -> Gemini non-streamed reply (JSON)
+//   POST { op: "chat_stream", ... }                        -> Gemini SSE stream of text chunks
+//   POST { op: "proxy", provider, model, messages, system } -> OpenAI-compatible reply via stored key
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const KEY_NAME = "gemini_api_key";
+function keyName(provider: string): string {
+  return provider === "gemini" || !provider ? "gemini_api_key" : `${provider}_api_key`;
+}
 
-async function getKey(admin: ReturnType<typeof createClient>): Promise<string | null> {
+// OpenAI-compatible providers whose keys can be stored in the vault and used
+// through the proxy op. Everything else remains doctor-verify-only.
+const OPENAI_COMPAT: Record<string, { base: string }> = {
+  openrouter: { base: "https://openrouter.ai/api/v1" },
+  groq: { base: "https://api.groq.com/openai/v1" },
+  mistral: { base: "https://api.mistral.ai/v1" },
+};
+
+async function getKey(
+  admin: ReturnType<typeof createClient>,
+  provider = "gemini",
+): Promise<string | null> {
   const { data } = await admin
     .from("server_secrets")
     .select("value")
-    .eq("name", KEY_NAME)
+    .eq("name", keyName(provider))
     .maybeSingle();
   return (data?.value as string) ?? null;
 }
 
-async function setKey(admin: ReturnType<typeof createClient>, key: string | null) {
+async function setKey(
+  admin: ReturnType<typeof createClient>,
+  key: string | null,
+  provider = "gemini",
+) {
+  const name = keyName(provider);
   if (key) {
     await admin
       .from("server_secrets")
-      .upsert({ name: KEY_NAME, value: key, updated_at: new Date().toISOString() });
+      .upsert({ name, value: key, updated_at: new Date().toISOString() });
   } else {
-    await admin.from("server_secrets").delete().eq("name", KEY_NAME);
+    await admin.from("server_secrets").delete().eq("name", name);
   }
-  cachedKeyCheck = null;
+  statusCache.clear();
 }
 
 function allowedOrigins(): string[] {
@@ -70,7 +89,7 @@ const json = (req: Request, body: unknown, status = 200) =>
 const GEMINI_LIST = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODEL = "gemini-2.0-flash";
 
-let cachedKeyCheck: { at: number; configured: boolean; models?: string[] } | null = null;
+const statusCache = new Map<string, { at: number; configured: boolean; models: string[] }>();
 
 async function listModels(key: string): Promise<string[]> {
   try {
@@ -122,6 +141,50 @@ async function verifyKey(key: string): Promise<{ ok: boolean; models: string[]; 
   }
 }
 
+async function listOpenAIModels(provider: string, key: string): Promise<string[]> {
+  const entry = OPENAI_COMPAT[provider];
+  if (!entry) return [];
+  try {
+    const res = await fetch(`${entry.base}/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.data ?? [])
+      .map((m: { id?: string }) => (typeof m.id === "string" ? m.id : ""))
+      .filter(Boolean)
+      .slice(0, 100);
+  } catch {
+    return [];
+  }
+}
+
+async function verifyOpenAIKey(
+  provider: string,
+  key: string,
+): Promise<{ ok: boolean; models: string[]; error?: string }> {
+  const entry = OPENAI_COMPAT[provider];
+  if (!entry) return { ok: false, models: [], error: `Unknown provider ${provider}.` };
+  try {
+    const res = await fetch(`${entry.base}/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (res.status === 401 || res.status === 403)
+      return { ok: false, models: [], error: "Key rejected by the provider (invalid or no access)." };
+    if (res.status === 429)
+      return { ok: false, models: [], error: "Rate limited / quota exhausted for this key." };
+    if (!res.ok) return { ok: false, models: [], error: `Provider responded ${res.status}.` };
+    const data = await res.json();
+    const models = (data.data ?? [])
+      .map((m: { id?: string }) => (typeof m.id === "string" ? m.id : ""))
+      .filter(Boolean)
+      .slice(0, 100);
+    return { ok: models.length > 0, models };
+  } catch (e) {
+    return { ok: false, models: [], error: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
 function isOwner(req: Request): boolean {
   const expected = Deno.env.get("ANIS_OWNER_TOKEN");
   if (!expected) return false; // owner token not configured -> admin ops disabled
@@ -166,38 +229,97 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
+    const provider = String(body.provider ?? "gemini").trim() || "gemini";
+
     if (op === "status") {
-      const key = await getKey(admin);
+      const key = await getKey(admin, provider);
       if (!key) return json(req, { configured: false, models: [] });
-      if (cachedKeyCheck?.configured && Date.now() - cachedKeyCheck.at < 60_000) {
-        return json(req, { configured: true, models: cachedKeyCheck.models });
+      const cached = statusCache.get(provider);
+      if (cached?.configured && Date.now() - cached.at < 60_000) {
+        return json(req, { configured: true, models: cached.models });
       }
-      const models = await listModels(key);
-      cachedKeyCheck = { at: Date.now(), configured: models.length > 0, models };
+      const models =
+        provider === "gemini" ? await listModels(key) : await listOpenAIModels(provider, key);
+      statusCache.set(provider, { at: Date.now(), configured: models.length > 0, models });
       return json(req, { configured: models.length > 0, models });
     }
 
     if (op === "verify") {
       const key = String(body.key ?? "").trim();
       if (!key) return json(req, { ok: false, error: "No key provided." });
-      const result = await verifyKey(key);
+      const result = provider === "gemini" ? await verifyKey(key) : await verifyOpenAIKey(provider, key);
       return json(req, result);
     }
 
     if (op === "setkey") {
       const key = String(body.key ?? "").trim();
       if (!key) return json(req, { ok: false, error: "No key provided." });
-      const result = await verifyKey(key);
+      const result = provider === "gemini" ? await verifyKey(key) : await verifyOpenAIKey(provider, key);
       if (!result.ok)
         return json(req, { ok: false, error: result.error ?? "Verification failed." });
-      await setKey(admin, key);
-      cachedKeyCheck = { at: Date.now(), configured: true, models: result.models };
+      await setKey(admin, key, provider);
+      statusCache.set(provider, { at: Date.now(), configured: true, models: result.models });
       return json(req, { ok: true, models: result.models });
     }
 
     if (op === "removekey") {
-      await setKey(admin, null);
+      await setKey(admin, null, provider);
       return json(req, { ok: true });
+    }
+
+    if (op === "proxy") {
+      const entry = OPENAI_COMPAT[provider];
+      if (!entry) return json(req, { error: `Provider ${provider} is not proxy-capable.` }, 400);
+      const key = await getKey(admin, provider);
+      if (!key) return json(req, { error: "PROVIDER NOT CONFIGURED" }, 400);
+
+      const messages = Array.isArray(body.messages)
+        ? (body.messages as { role: string; content: string }[])
+            .filter((m) => m && typeof m.content === "string" && m.content.length < 60_000)
+            .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }))
+        : [];
+      if (messages.length === 0) return json(req, { error: "No messages" }, 400);
+      if (messages.length > 60) messages.splice(0, messages.length - 60);
+
+      const system = typeof body.system === "string" ? body.system.slice(0, 20_000) : "";
+      const outbound = system
+        ? [{ role: "system", content: system }, ...messages]
+        : messages;
+      const model = typeof body.model === "string" && body.model ? body.model : "";
+
+      const upstream = await fetch(`${entry.base}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${key}`,
+          "X-Title": "ANIS 3.0",
+        },
+        body: JSON.stringify({
+          model,
+          messages: outbound,
+          stream: false,
+          temperature: 0.8,
+          max_tokens: 4096,
+        }),
+      });
+      if (!upstream.ok) {
+        let msg = `Provider error ${upstream.status}`;
+        try {
+          const err = await upstream.json();
+          msg = err?.error?.message ?? err?.message ?? msg;
+        } catch {
+          // keep default
+        }
+        const status = upstream.status === 429 ? 429 : upstream.status === 503 ? 503 : 502;
+        return json(req, { error: msg }, status);
+      }
+      const data = await upstream.json();
+      const text = data?.choices?.[0]?.message?.content ?? "";
+      return json(req, {
+        text,
+        input_tokens: data?.usage?.prompt_tokens ?? null,
+        output_tokens: data?.usage?.completion_tokens ?? null,
+      });
     }
 
     if (op === "chat" || op === "chat_stream") {

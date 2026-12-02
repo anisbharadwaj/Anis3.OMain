@@ -34,19 +34,26 @@ async function callBrain<T>(body: Record<string, unknown>, ownerToken?: string):
   return data as T;
 }
 
+export const SERVER_HELD_PROVIDERS = ["gemini", "openrouter", "groq", "mistral"] as const;
+
 export const brain = {
-  status: () => callBrain<GeminiStatus>({ op: "status" }),
-  verify: (key: string, ownerToken?: string) =>
+  status: (provider?: string) =>
+    callBrain<GeminiStatus>(provider ? { op: "status", provider } : { op: "status" }),
+  verify: (key: string, ownerToken?: string, provider?: string) =>
     callBrain<{ ok: boolean; models?: string[]; error?: string }>(
-      { op: "verify", key },
+      provider ? { op: "verify", key, provider } : { op: "verify", key },
       ownerToken,
     ),
-  setKey: (key: string, ownerToken?: string) =>
+  setKey: (key: string, ownerToken?: string, provider?: string) =>
     callBrain<{ ok: boolean; models?: string[]; error?: string }>(
-      { op: "setkey", key },
+      provider ? { op: "setkey", key, provider } : { op: "setkey", key },
       ownerToken,
     ),
-  removeKey: (ownerToken?: string) => callBrain<{ ok: boolean }>({ op: "removekey" }, ownerToken),
+  removeKey: (ownerToken?: string, provider?: string) =>
+    callBrain<{ ok: boolean }>(
+      provider ? { op: "removekey", provider } : { op: "removekey" },
+      ownerToken,
+    ),
   chat: (opts: { model: string; system: string; messages: { role: string; content: string }[] }) =>
     callBrain<{ text: string; input_tokens: number | null; output_tokens: number | null }>({
       op: "chat",
