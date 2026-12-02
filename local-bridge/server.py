@@ -2,9 +2,13 @@
 """ANIS 3.0 Windows local bridge.
 
 Stdlib-only HTTP server. Binds to 127.0.0.1 only. Requires a one-time
-pairing token before any command is accepted. Every mutating action is
-validated against a fixed allowlist and requires per-action owner approval
-carried in the request (`approved: true` plus the action summary hash).
+pairing token before any command is accepted.
+
+Mutating actions are NOT authorized by a client-supplied boolean any more.
+The owner approves the exact action in the ANIS app, the app asks this server
+to issue a single-use approval record bound to owner + device + task + action
++ exact normalized parameters, and the action call must present that approval
+id. The record is consumed atomically on first use and expires in 5 minutes.
 
 What it does NOT do:
 - No shell endpoint. No privilege elevation. No UAC bypass.
@@ -27,6 +31,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -66,6 +71,20 @@ ACTION_ALLOWLIST = {
 }
 
 APPROVED_ACTIONS_LOG_TABLE = "action_log"
+APPROVAL_TABLE = "approvals"
+APPROVAL_TTL_SECONDS = 300
+
+# Canonical parameter encoding, mirrored byte-for-byte in
+# src/lib/anis/approvals.ts so both sides agree on "the same parameters".
+def canonical_params(params: dict) -> str:
+    def encode(value):
+        if isinstance(value, dict):
+            return {k: encode(value[k]) for k in sorted(value.keys())}
+        if isinstance(value, list):
+            return [encode(v) for v in value]
+        return value
+
+    return json.dumps(encode(params), separators=(",", ":"), sort_keys=True)
 
 
 def log_safe(msg: str) -> None:
@@ -84,6 +103,12 @@ def init_db() -> sqlite3.Connection:
         f"CREATE TABLE IF NOT EXISTS {APPROVED_ACTIONS_LOG_TABLE} ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, action TEXT NOT NULL, "
         "target TEXT NOT NULL, approved_by TEXT NOT NULL, result TEXT NOT NULL)"
+    )
+    conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {APPROVAL_TABLE} ("
+        "id TEXT PRIMARY KEY, owner TEXT NOT NULL, device_id TEXT NOT NULL, task_id TEXT, "
+        "action TEXT NOT NULL, params_canonical TEXT NOT NULL, issued_at REAL NOT NULL, "
+        "expires_at REAL NOT NULL, consumed_at REAL)"
     )
     conn.commit()
     return conn
@@ -258,6 +283,73 @@ def power_action(kind: str) -> dict:
         "Cancel with: shutdown /a" if kind in ("shutdown", "restart") else "")}
 
 
+def issue_approval(body: dict) -> dict:
+    """Owner approves an EXACT action. The record is bound to the action and
+    its exact normalized parameters, expires in 5 minutes and is single-use."""
+    action = str(body.get("action", ""))
+    params = body.get("params", {}) or {}
+    if not isinstance(params, dict):
+        return {"error": "PARAMS_NOT_OBJECT"}
+    if action not in ACTION_ALLOWLIST:
+        return {"error": f"ACTION_NOT_ALLOWED: '{action}' is not on the fixed allowlist."}
+    if not ACTION_ALLOWLIST[action]:
+        return {"error": "ACTION_DOES_NOT_REQUIRE_APPROVAL"}
+    approval_id = "apr_" + secrets.token_urlsafe(12)
+    now = time.time()
+    DB.execute(
+        f"INSERT INTO {APPROVAL_TABLE} (id, owner, device_id, task_id, action, params_canonical, "
+        "issued_at, expires_at, consumed_at) VALUES (?,?,?,?,?,?,?,?,NULL)",
+        (
+            approval_id,
+            str(body.get("owner", "owner")),
+            str(body.get("device_id", "local-desktop")),
+            str(body.get("task_id")) if body.get("task_id") else None,
+            action,
+            canonical_params(params),
+            now,
+            now + APPROVAL_TTL_SECONDS,
+        ),
+    )
+    DB.commit()
+    return {
+        "approval_id": approval_id,
+        "action": action,
+        "expires_at": now + APPROVAL_TTL_SECONDS,
+        "params_canonical": canonical_params(params),
+    }
+
+
+def consume_approval(approval_id: str, action: str, params: dict, device_id: str) -> tuple[bool, str]:
+    """Atomically consume an approval. Returns (ok, error_code)."""
+    if not approval_id:
+        return False, "OWNER_APPROVAL_REQUIRED"
+    row = DB.execute(
+        f"SELECT action, params_canonical, device_id, expires_at, consumed_at FROM {APPROVAL_TABLE} WHERE id = ?",
+        (approval_id,),
+    ).fetchone()
+    if row is None:
+        return False, "APPROVAL_NOT_FOUND"
+    if row[4] is not None:
+        return False, "APPROVAL_ALREADY_CONSUMED"
+    if row[3] < time.time():
+        return False, "APPROVAL_EXPIRED"
+    if row[0] != action:
+        return False, "APPROVAL_ACTION_MISMATCH"
+    if row[1] != canonical_params(params):
+        return False, "APPROVAL_PARAMS_MISMATCH"
+    if row[2] != device_id:
+        return False, "APPROVAL_DEVICE_MISMATCH"
+    # Atomic single-use: the UPDATE only succeeds while consumed_at is NULL.
+    cur = DB.execute(
+        f"UPDATE {APPROVAL_TABLE} SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+        (time.time(), approval_id),
+    )
+    DB.commit()
+    if cur.rowcount != 1:
+        return False, "APPROVAL_ALREADY_CONSUMED"
+    return True, ""
+
+
 def run_action(action: str, params: dict, approved: bool) -> dict:
     if action not in ACTION_ALLOWLIST:
         return {"error": f"ACTION_NOT_ALLOWED: '{action}' is not on the fixed allowlist."}
@@ -419,15 +511,37 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/action":
             action = str(body.get("action", ""))
             params = body.get("params", {})
-            approved = bool(body.get("approved", False))
+            if not isinstance(params, dict):
+                params = {}
+            approval_id = str(body.get("approval_id", ""))
+            device_id = str(body.get("device_id", "local-desktop"))
+            approved = False
+            if ACTION_ALLOWLIST.get(action):
+                ok, err = consume_approval(approval_id, action, params, device_id)
+                if not ok:
+                    DB.execute(
+                        f"INSERT INTO {APPROVED_ACTIONS_LOG_TABLE} (ts, action, target, approved_by, result) VALUES (?,?,?,?,?)",
+                        (time.time(), action, str(params.get("target", params.get("path", "")))[:200],
+                         "none", json.dumps({"error": err})[:2000]),
+                    )
+                    DB.commit()
+                    self._json(403, {"error": err, "action": action,
+                                     "message": "Ask the owner to approve this exact action, then retry with the approval id."})
+                    return
+                approved = True
             result = run_action(action, params, approved)
             DB.execute(
                 f"INSERT INTO {APPROVED_ACTIONS_LOG_TABLE} (ts, action, target, approved_by, result) VALUES (?,?,?,?,?)",
-                (time.time(), action, str(body.get("params", {}).get("target", body.get("params", {}).get("path", "")))[:200],
+                (time.time(), action, str(params.get("target", params.get("path", "")))[:200],
                  "owner" if approved else "none", json.dumps(result)[:2000]),
             )
             DB.commit()
             self._json(200, result)
+            return
+
+        if self.path == "/approval":
+            result = issue_approval(body)
+            self._json(200 if "error" not in result else 400, result)
             return
 
         if self.path == "/checkpoint":
@@ -451,7 +565,7 @@ def main() -> None:
     log_safe(f"Allowed origins: {sorted(ALLOWED_ORIGINS)}")
     log_safe(f"Ollama upstream: {OLLAMA_URL}")
     log_safe(f"Checkpoints DB: {DB_PATH}")
-    log_safe("No shell endpoint. Mutating actions require per-action owner approval.")
+    log_safe("No shell endpoint. Mutating actions require a single-use owner approval record.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

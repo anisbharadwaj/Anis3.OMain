@@ -83,7 +83,7 @@ import {
   type RapidAction,
   type ScreenCategory,
 } from "@/lib/anis/life";
-import { callBridgeAction, bridgeHealth, screentimeSample } from "@/lib/anis/bridge-client";
+import { callBridgeAction, bridgeHealth, requestApproval, screentimeSample } from "@/lib/anis/bridge-client";
 
 type Tab = "today" | "study" | "work" | "screen" | "guardian" | "power";
 
@@ -941,9 +941,11 @@ function PowerTab({ refresh }: { refresh: () => void }) {
     if (!ok) return;
     try {
       if (plan.execution === "bridge-power" && plan.bridgeAction) {
-        await callBridgeAction(plan.bridgeAction, {}, true);
+        const grant = await requestApproval(plan.bridgeAction, {});
+        await callBridgeAction(plan.bridgeAction, {}, true, grant.approvalId);
       } else if (plan.settingsUri) {
-        await callBridgeAction("recovery.open", {}, true);
+        const grant = await requestApproval("recovery.open", {});
+        await callBridgeAction("recovery.open", {}, true, grant.approvalId);
       }
       window.alert(`Done: ${plan.summary}`);
     } catch (e) {

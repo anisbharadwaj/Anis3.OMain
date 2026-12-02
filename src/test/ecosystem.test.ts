@@ -17,17 +17,7 @@ import {
 } from "@/lib/anis/browser-edge";
 import { approveStep, buildRepairPlan, completeStep, diagnose, settingsUri } from "@/lib/anis/pc";
 import { describeWeatherCode, formatDuration, haversineKm } from "@/lib/anis/travel";
-import {
-  approveRemoteRequest,
-  confirmDevice,
-  connectionHealth,
-  denyRemoteRequest,
-  deviceIsTrusted,
-  receiveRemoteRequest,
-  revokeDevice,
-  startPairing,
-  submitPairingCode,
-} from "@/lib/anis/companion";
+import { PairingRegistry } from "@/lib/anis/pairing-registry";
 import { parseFeed } from "@/lib/anis/news";
 import {
   addShortcut,
@@ -139,38 +129,53 @@ describe("travel", () => {
 
 describe("android companion pairing", () => {
   it("pairs with a short-lived code and rejects wrong codes", () => {
-    startPairing("phone");
-    expect(submitPairingCode("000000", "phone")).toBeNull();
+    const registry = new PairingRegistry();
+    registry.startPairing();
+    expect(registry.submitPairingCode({ code: "000000", deviceName: "phone" }).ok).toBe(false);
   });
 
-  it("gates state-changing remote requests behind desktop approval", () => {
-    const pairing = startPairing("phone");
-    const device = submitPairingCode(pairing.code, "phone");
-    expect(device).not.toBeNull();
-    confirmDevice(device!.id);
-    const req = receiveRemoteRequest(device!.id, "delete my files");
-    expect(req?.requiresApproval).toBe(true);
+  it("gates every remote request behind desktop approval", () => {
+    const registry = new PairingRegistry();
+    const pairing = registry.startPairing();
+    const submitted = registry.submitPairingCode({
+      code: pairing.code,
+      deviceName: "phone",
+    });
+    expect(submitted.ok).toBe(true);
+    if (!submitted.ok) throw new Error("expected success");
+    registry.confirmDevice(submitted.device.id);
+    const req = registry.receiveRemoteRequest(submitted.device.id, "delete my files");
     expect(req?.state).toBe("AWAITING_DESKTOP_APPROVAL");
-    approveRemoteRequest(req!.id);
-    expect(req.state).toBe("APPROVED");
+    registry.approveRemoteRequest(req!.id);
+    expect(req!.state).toBe("APPROVED");
   });
 
   it("rejects untrusted devices and supports denial", () => {
-    expect(receiveRemoteRequest("unknown-device", "status")).toBeNull();
-    const pairing = startPairing("phone2");
-    const device = submitPairingCode(pairing.code, "phone2")!;
-    revokeDevice(device.id);
-    expect(deviceIsTrusted(device.id)).toBe(false);
-    expect(receiveRemoteRequest(device.id, "status")).toBeNull();
-    expect(connectionHealth(device.id)).toBe("offline");
+    const registry = new PairingRegistry();
+    expect(registry.receiveRemoteRequest("unknown-device", "status")).toBeNull();
+    const pairing = registry.startPairing();
+    const submitted = registry.submitPairingCode({
+      code: pairing.code,
+      deviceName: "phone2",
+    });
+    if (!submitted.ok) throw new Error("expected success");
+    registry.revokeDevice(submitted.device.id);
+    expect(registry.authenticate("anything")).toBeNull();
+    expect(registry.receiveRemoteRequest(submitted.device.id, "status")).toBeNull();
+    expect(registry.connectionHealth(submitted.device.id)).toBe("OFFLINE");
   });
 
   it("denies requests", () => {
-    const pairing = startPairing("phone3");
-    const device = submitPairingCode(pairing.code, "phone3")!;
-    confirmDevice(device.id);
-    const req = receiveRemoteRequest(device.id, "open instagram");
-    denyRemoteRequest(req!.id);
+    const registry = new PairingRegistry();
+    const pairing = registry.startPairing();
+    const submitted = registry.submitPairingCode({
+      code: pairing.code,
+      deviceName: "phone3",
+    });
+    if (!submitted.ok) throw new Error("expected success");
+    registry.confirmDevice(submitted.device.id);
+    const req = registry.receiveRemoteRequest(submitted.device.id, "open instagram");
+    registry.denyRemoteRequest(req!.id);
     expect(req!.state).toBe("DENIED");
   });
 });

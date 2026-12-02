@@ -1,10 +1,14 @@
 // ANIS 3.0 — Android Companion pairing panel (desktop side).
-// QR code + short-lived 6-digit pairing code, device confirmation, revocation,
-// remote request inbox with per-request approval. The QR encodes the LAN
-// companion URL with the single-use code — no password, no reusable key.
-// "Install as phone app" uses the browser's own PWA install flow when offered.
+//
+// The pairing state lives on the SERVER (see src/lib/anis/pairing-registry.ts
+// and /api/companion). This panel is a view over that shared registry, so the
+// desktop, the phone and any other tab always agree on what is paired.
+//
+// The QR encodes the LAN companion URL with the single-use code — no password
+// and no reusable key. "Install as phone app" uses the browser's own PWA
+// install flow when the browser offers one.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, MonitorSmartphone, QrCode, ShieldBan, ShieldCheck, Wifi } from "lucide-react";
 import {
   drawQrToCanvas,
@@ -16,14 +20,12 @@ import {
 import {
   approveRemoteRequest,
   confirmDevice,
-  connectionHealth,
   denyRemoteRequest,
-  getActivePairing,
-  listDevices,
-  listRemoteRequests,
-  revokeDevice,
+  fetchSnapshot,
   revokeAllDevices,
+  revokeDevice,
   startPairing,
+  type CompanionSnapshot,
   type PairingCode,
   type PairedDevice,
   type RemoteRequest,
@@ -36,10 +38,20 @@ interface InstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+function healthOf(device: PairedDevice): "online" | "stale" | "offline" {
+  if (device.state !== "PAIRED") return "offline";
+  if (!device.lastSeenAt) return "offline";
+  const delta = Date.now() - device.lastSeenAt;
+  if (delta < 60_000) return "online";
+  if (delta < 10 * 60_000) return "stale";
+  return "offline";
+}
+
 export function CompanionPanel() {
   const [pairing, setPairing] = useState<PairingCode | null>(null);
-  const [devices, setDevices] = useState<PairedDevice[]>(() => listDevices());
-  const [requests, setRequests] = useState<RemoteRequest[]>(() => listRemoteRequests());
+  const [devices, setDevices] = useState<PairedDevice[]>([]);
+  const [requests, setRequests] = useState<RemoteRequest[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null);
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [detectedIp, setDetectedIp] = useState<string | null>(null);
@@ -54,14 +66,23 @@ export function CompanionPanel() {
   const effectiveIp = manualIp.trim() || detectedIp || "";
   const serverPort = window.location.port || "80";
 
-  useEffect(() => {
-    const t = setInterval(() => {
-      setDevices(listDevices());
-      setRequests(listRemoteRequests());
-      setPairing(getActivePairing());
-    }, 2000);
-    return () => clearInterval(t);
+  const refresh = useCallback(async () => {
+    try {
+      const snap: CompanionSnapshot = await fetchSnapshot();
+      setDevices(snap.devices);
+      setRequests(snap.requests);
+      setPairing(snap.pairing);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Pairing registry unreachable.");
+    }
   }, []);
+
+  useEffect(() => {
+    void refresh();
+    const t = window.setInterval(() => void refresh(), 2000);
+    return () => window.clearInterval(t);
+  }, [refresh]);
 
   useEffect(() => {
     const onPrompt = (e: Event) => {
@@ -78,7 +99,7 @@ export function CompanionPanel() {
       const matrix = makeQrMatrix(pairingPayload(lanOrigin(effectiveIp, serverPort), pairing.code));
       drawQrToCanvas(qrCanvasRef.current, matrix, 220);
     } catch {
-      // QR draw failure must not break pairing — the numeric code still works.
+      // QR draw failure must not break pairing — the code still works.
     }
   }, [pairing, effectiveIp, serverPort]);
 
@@ -102,8 +123,12 @@ export function CompanionPanel() {
         </h3>
         <p className="mt-1 text-xs text-slate-400">
           Scan the QR with your phone camera, or open the address below on your phone. Phone and PC
-          must be on the same Wi-Fi. The code is single-use and contains no password or reusable
-          key.
+          must be on the same Wi-Fi. The code is single-use, short-lived and contains no password or
+          reusable key.
+        </p>
+        <p className="mt-1 text-xs text-slate-500">
+          Pairing state is held on the server, so this panel, the phone and other tabs share one
+          registry.
         </p>
         <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
           <p className="flex items-start gap-1.5">
@@ -153,7 +178,16 @@ export function CompanionPanel() {
         {!pairing ? (
           <button
             className="mt-2 rounded bg-cyan-700/70 px-3 py-1 text-xs text-white hover:bg-cyan-700"
-            onClick={() => setPairing(startPairing("Android phone"))}
+            onClick={() => {
+              void startPairing()
+                .then((code) => {
+                  setPairing(code);
+                  setError(null);
+                })
+                .catch((err: unknown) =>
+                  setError(err instanceof Error ? err.message : "Could not start pairing."),
+                );
+            }}
           >
             Start pairing
           </button>
@@ -184,12 +218,14 @@ export function CompanionPanel() {
                   </p>
                 )}
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Expires {new Date(pairing.expiresAt).toLocaleTimeString()} · single-use
+                  Expires {new Date(pairing.expiresAt).toLocaleTimeString()} · single-use · 5 guesses
+                  max
                 </p>
               </div>
             </div>
           </div>
         )}
+        {error && <p className="mt-2 text-[11px] text-rose-300">{error}</p>}
         <div className="mt-3 space-y-1">
           {devices.length === 0 && <p className="text-xs text-slate-500">No devices paired yet.</p>}
           {devices.map((d) => (
@@ -202,15 +238,18 @@ export function CompanionPanel() {
                 <span className={d.state === "PAIRED" ? "text-emerald-300" : "text-amber-300"}>
                   {d.state.replace(/_/g, " ")}
                 </span>
-                <span className="ml-1 text-slate-500">({connectionHealth(d.id)})</span>
+                <span className="ml-1 text-slate-500">({healthOf(d)})</span>
               </span>
               <span className="flex gap-2">
                 {d.state === "PENDING_CONFIRMATION" && (
                   <button
                     className="flex items-center gap-1 rounded bg-emerald-600/80 px-2 py-0.5 text-white hover:bg-emerald-600"
                     onClick={() => {
-                      confirmDevice(d.id);
-                      setDevices(listDevices());
+                      void confirmDevice(d.id)
+                        .then(() => refresh())
+                        .catch((err: unknown) =>
+                          setError(err instanceof Error ? err.message : "Confirmation failed."),
+                        );
                     }}
                   >
                     <ShieldCheck size={11} /> Confirm
@@ -220,8 +259,9 @@ export function CompanionPanel() {
                   <button
                     className="flex items-center gap-1 rounded bg-rose-700/70 px-2 py-0.5 text-white hover:bg-rose-700"
                     onClick={() => {
-                      revokeDevice(d.id);
-                      setDevices(listDevices());
+                      void revokeDevice(d.id)
+                        .then(() => refresh())
+                        .catch(() => undefined);
                     }}
                   >
                     <ShieldBan size={11} /> Revoke
@@ -234,8 +274,9 @@ export function CompanionPanel() {
             <button
               className="text-xs text-rose-300 underline"
               onClick={() => {
-                revokeAllDevices();
-                setDevices(listDevices());
+                void revokeAllDevices()
+                  .then(() => refresh())
+                  .catch(() => undefined);
               }}
             >
               Revoke all devices (lost phone)
@@ -247,9 +288,9 @@ export function CompanionPanel() {
       <section className="rounded-xl border border-white/10 bg-white/5 p-4">
         <h3 className="text-sm font-semibold text-cyan-200">Remote requests from phone</h3>
         <p className="mt-1 text-xs text-slate-400">
-          State-changing requests always wait for your approval here on the desktop. If the desktop
-          bridge is offline, the phone shows a clear disconnected state — ANIS never pretends to be
-          reachable.
+          Every request waits for your approval here on the desktop — there is no auto-approve path.
+          If the desktop is offline the phone shows a clear disconnected state; ANIS never pretends
+          to be reachable.
         </p>
         {requests.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">No remote requests yet.</p>
@@ -264,9 +305,9 @@ export function CompanionPanel() {
                   {r.instruction} ·{" "}
                   <span
                     className={
-                      r.state === "APPROVED"
+                      r.state === "APPROVED" || r.state === "EXECUTED"
                         ? "text-emerald-300"
-                        : r.state === "DENIED"
+                        : r.state === "DENIED" || r.state === "FAILED"
                           ? "text-rose-300"
                           : "text-amber-300"
                     }
@@ -279,8 +320,9 @@ export function CompanionPanel() {
                     <button
                       className="rounded bg-emerald-600/80 px-2 py-0.5 text-white"
                       onClick={() => {
-                        approveRemoteRequest(r.id);
-                        setRequests(listRemoteRequests());
+                        void approveRemoteRequest(r.id)
+                          .then(() => refresh())
+                          .catch(() => undefined);
                       }}
                     >
                       Approve
@@ -288,8 +330,9 @@ export function CompanionPanel() {
                     <button
                       className="rounded bg-rose-700/70 px-2 py-0.5 text-white"
                       onClick={() => {
-                        denyRemoteRequest(r.id);
-                        setRequests(listRemoteRequests());
+                        void denyRemoteRequest(r.id)
+                          .then(() => refresh())
+                          .catch(() => undefined);
                       }}
                     >
                       Deny

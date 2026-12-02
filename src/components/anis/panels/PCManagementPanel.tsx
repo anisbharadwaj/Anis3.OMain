@@ -14,7 +14,7 @@ import {
   settingsUri,
   type RepairPlan,
 } from "@/lib/anis/pc";
-import { callBridgeAction } from "@/lib/anis/bridge-client";
+import { callBridgeAction, requestApproval } from "@/lib/anis/bridge-client";
 
 interface SystemSnapshot {
   platform?: string;
@@ -152,12 +152,14 @@ export function PCManagementPanel() {
                 className="w-full rounded px-2 py-1 text-left hover:bg-white/10"
                 onClick={() => {
                   const uri = settingsUri(p.key);
-                  if (uri)
-                    callBridgeAction(
-                      "settings.open",
-                      { page: uri.replace("ms-settings:", "") },
-                      true,
-                    );
+                  if (!uri) return;
+                  const params = { page: uri.replace("ms-settings:", "") };
+                  void (async () => {
+                    const grant = await requestApproval("settings.open", params);
+                    await callBridgeAction("settings.open", params, true, grant.approvalId);
+                  })().catch(() => {
+                    /* the bridge reports the reason; nothing happens without approval */
+                  });
                 }}
               >
                 <span className="text-slate-200">{p.label}</span>
@@ -236,13 +238,14 @@ export function PCManagementPanel() {
                   <button
                     className="mt-1 rounded bg-cyan-700/70 px-2 py-0.5 text-white hover:bg-cyan-700"
                     onClick={async () => {
-                      const ok = await callBridgeAction(
-                        "settings.open",
-                        {
-                          page: (s.command ?? "").replace("start ", "").replace("ms-settings:", ""),
-                        },
-                        true,
-                      )
+                      const params = {
+                        page: (s.command ?? "").replace("start ", "").replace("ms-settings:", ""),
+                      };
+                      const ok = await (async () => {
+                        const grant = await requestApproval("settings.open", params);
+                        await callBridgeAction("settings.open", params, true, grant.approvalId);
+                        return true;
+                      })()
                         .then(() => true)
                         .catch(() => false);
                       completeStep(plan, s.index, ok);
