@@ -62,16 +62,25 @@ ACTION_ALLOWLIST = {
     "recovery.open": True,      # opens ms-settings:recovery only; never executes a reset
     "file.move": True,          # requires owner approval
     "file.delete": True,        # requires owner approval
-    "app.launch": True,         # requires owner approval
+    # Normal-work actions run without consent; the actuator only plans them
+    # from a fixed grammar (no free-form targets). Consent is reserved for
+    # system-state changes (settings, recovery, files, power).
+    "app.launch": False,        # fixed exe list from the actuator grammar
     "settings.open": True,      # requires owner approval
     "screenshot.capture": True, # requires owner approval
-    "input.type": True,      # owner consent (ANIS_ACTUATOR_FULL=1)
-    "input.keys": True,      # owner consent (ANIS_ACTUATOR_FULL=1)
-    "window.focus": True,    # owner consent (ANIS_ACTUATOR_FULL=1)
-    "window.close": True,    # owner consent (ANIS_ACTUATOR_FULL=1)
+    "input.type": False,     # typing/keys act on the owner's active window
+    "input.keys": False,     # on their explicit command
+    "window.focus": False,   # window focus/close on explicit command
+    "window.close": False,
 }
 
 APPROVED_ACTIONS_LOG_TABLE = "action_log"
+
+# The only executables the bridge will ever launch without owner approval.
+LAUNCHABLE_EXES = {
+    "notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe",
+    "taskmgr.exe", "msedge.exe", "chrome.exe",
+}
 
 
 def log_safe(msg: str) -> None:
@@ -226,7 +235,7 @@ def edge_open(url: str) -> dict:
     # Opens the page in the owner's Edge session. Sensitive pages (sign-in,
     # payment, identity) remain fully owner-interactive - ANIS never types,
     # reads or automates them.
-    subprocess.Popen(["cmd", "/c", "start", "msedge", url], shell=False, check=False)
+    subprocess.Popen(["cmd", "/c", "start", "msedge", url], shell=False)
     return {"opened_in_edge": url}
 
 
@@ -265,7 +274,7 @@ def power_action(kind: str) -> dict:
     }
     if kind not in commands:
         return {"error": "INVALID_POWER_ACTION"}
-    subprocess.Popen(commands[kind], shell=False, check=False)
+    subprocess.Popen(commands[kind], shell=False)
     return {"power": kind, "note": "Executed with the owner's confirmation. " + (
         "Cancel with: shutdown /a" if kind in ("shutdown", "restart") else "")}
 
@@ -390,22 +399,24 @@ def run_action(action: str, params: dict, approved: bool) -> dict:
     if action == "power.lock":
         return power_action("lock")
     if action == "recovery.open":
-        subprocess.Popen(["cmd", "/c", "start", "ms-settings:recovery"], shell=False, check=False)
+        subprocess.Popen(["cmd", "/c", "start", "ms-settings:recovery"], shell=False)
         return {"opened": "ms-settings:recovery", "note": "ANIS never executes a reset - the owner confirms every step in Windows itself."}
     if action == "app.launch":
         target = params.get("target", "")
         if not target or any(c in target for c in "&|;$`"):
             return {"error": "INVALID_TARGET"}
-        subprocess.Popen([target], shell=False, check=False)
+        if target not in LAUNCHABLE_EXES:
+            return {"error": "TARGET_NOT_ALLOWED"}
+        subprocess.Popen([target], shell=False)
         return {"launched": target}
     if action == "settings.open":
         page = str(params.get("page", "") or "")
         if page.startswith("ms-settings"):
-            subprocess.Popen(["cmd", "/c", "start", "", page], shell=False, check=False)
+            subprocess.Popen(["cmd", "/c", "start", "", page], shell=False)
         elif page:
-            subprocess.Popen(["control", page], shell=False, check=False)
+            subprocess.Popen(["control", page], shell=False)
         else:
-            subprocess.Popen(["control"], shell=False, check=False)
+            subprocess.Popen(["control"], shell=False)
         return {"opened": page or "control panel"}
     if action == "screenshot.capture":
         return {"error": "NOT_IMPLEMENTED", "message": "Screenshot capture needs owner-consented Pillow setup; not bundled."}
@@ -517,7 +528,10 @@ class Handler(BaseHTTPRequestHandler):
             action = str(body.get("action", ""))
             params = body.get("params", {})
             approved = bool(body.get("approved", False))
-            result = run_action(action, params, approved)
+            try:
+                result = run_action(action, params, approved)
+            except Exception as exc:
+                result = {"error": "ACTION_CRASHED", "message": str(exc)[:200]}
             try:
                 with DB_LOCK:
                     DB.execute(
