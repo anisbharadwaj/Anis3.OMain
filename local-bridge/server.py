@@ -28,6 +28,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -79,7 +80,10 @@ def log_safe(msg: str) -> None:
 
 
 def init_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+    # ThreadingHTTPServer runs each request in its own thread, and sqlite3
+    # connections are main-thread-only unless check_same_thread is disabled.
+    # Every cross-thread DB use below is serialized through DB_LOCK.
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS checkpoints ("
         "id TEXT PRIMARY KEY, task_id TEXT NOT NULL, state TEXT NOT NULL, "
@@ -95,6 +99,7 @@ def init_db() -> sqlite3.Connection:
 
 
 DB = init_db()
+DB_LOCK = threading.Lock()
 SESSIONS: dict[str, float] = {}
 
 
@@ -166,19 +171,21 @@ def ollama_chat(body: dict) -> dict:
 
 def save_checkpoint(task_id: str, state: str, payload: dict) -> dict:
     cid = secrets.token_hex(8)
-    DB.execute(
-        "INSERT INTO checkpoints (id, task_id, state, payload, created_at) VALUES (?,?,?,?,?)",
-        (cid, task_id, state, json.dumps(payload), time.time()),
-    )
-    DB.commit()
+    with DB_LOCK:
+        DB.execute(
+            "INSERT INTO checkpoints (id, task_id, state, payload, created_at) VALUES (?,?,?,?,?)",
+            (cid, task_id, state, json.dumps(payload), time.time()),
+        )
+        DB.commit()
     return {"checkpoint_id": cid}
 
 
 def list_checkpoints(task_id: str) -> list:
-    rows = DB.execute(
-        "SELECT id, state, created_at FROM checkpoints WHERE task_id=? ORDER BY created_at DESC LIMIT 50",
-        (task_id,),
-    ).fetchall()
+    with DB_LOCK:
+        rows = DB.execute(
+            "SELECT id, state, created_at FROM checkpoints WHERE task_id=? ORDER BY created_at DESC LIMIT 50",
+            (task_id,),
+        ).fetchall()
     return [{"id": r[0], "state": r[1], "created_at": r[2]} for r in rows]
 
 
@@ -511,12 +518,16 @@ class Handler(BaseHTTPRequestHandler):
             params = body.get("params", {})
             approved = bool(body.get("approved", False))
             result = run_action(action, params, approved)
-            DB.execute(
-                f"INSERT INTO {APPROVED_ACTIONS_LOG_TABLE} (ts, action, target, approved_by, result) VALUES (?,?,?,?,?)",
-                (time.time(), action, str(body.get("params", {}).get("target", body.get("params", {}).get("path", "")))[:200],
-                 "owner" if approved else "none", json.dumps(result)[:2000]),
-            )
-            DB.commit()
+            try:
+                with DB_LOCK:
+                    DB.execute(
+                        f"INSERT INTO {APPROVED_ACTIONS_LOG_TABLE} (ts, action, target, approved_by, result) VALUES (?,?,?,?,?)",
+                        (time.time(), action, str(body.get("params", {}).get("target", body.get("params", {}).get("path", "")))[:200],
+                         "owner" if approved else "none", json.dumps(result)[:2000]),
+                    )
+                    DB.commit()
+            except sqlite3.Error:
+                pass
             self._json(200, result)
             return
 
