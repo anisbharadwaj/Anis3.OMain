@@ -1,0 +1,4 @@
+project_id = "anis-3-0"
+
+[functions.gemini-brain]
+verify_jwt = false
