@@ -45,6 +45,7 @@ interface GeminiStatus {
 
 const OWNER_TOKEN_KEY = "anis3_owner_token_session";
 const KEYED_PROVIDERS = PROVIDER_CATALOG.filter((p) => p.requiresKey);
+const SERVER_HELD_PROVIDERS = new Set(["gemini", "openrouter", "groq", "mistral"]);
 
 export function ProviderHubPanel() {
   const [ollama, setOllama] = useState<OllamaStatus | null>(null);
@@ -151,26 +152,51 @@ export function ProviderHubPanel() {
 
       if (doctorIsOnline(rec.status)) setMessage(`${entry.label}: doctor verified — ONLINE.`);
 
-      // Gemini additionally installs the verified key server-side so chat can use it.
-      if (isGemini && doctorIsOnline(rec.status)) {
+      // Verified keys for vault-capable providers are installed server-side so
+      // chat can actually use them — not just Gemini.
+      if (SERVER_HELD_PROVIDERS.has(providerId) && doctorIsOnline(rec.status)) {
         const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
         if (!SUPABASE_CONFIGURED) {
           setMessage(
-            "Key verified with Google, but the cloud vault is not configured in this environment, so it cannot be installed for chat yet.",
+            "Key verified with the provider, but the cloud vault is not configured in this environment, so it cannot be installed for chat yet.",
           );
           return;
         }
-        const s = await brain.setKey(key, ownerToken || undefined);
-        if (!s.ok) {
-          setMessage(s.error ?? "Key verified but the server refused to store it.");
+        if (!ownerToken.trim()) {
+          setMessage(
+            `${entry.label} key verified, but NOT installed: the owner-token box is empty. Paste the exact ANIS_OWNER_TOKEN secret value into the owner-token box (Gemini card), then add the key again.`,
+          );
           return;
         }
-        setMessage("Key verified by Google and stored server-side. ANIS will now use Gemini.");
-        setGeminiKey("");
-        await probeGemini();
-      } else if (isGemini) {
+        try {
+          const s = await brain.setKey(key, ownerToken, providerId);
+          if (!s.ok) {
+            setMessage(
+              `${entry.label} key verified but NOT installed — the vault refused: ${s.error ?? "unknown error"}. If it mentions owner authorization, the owner token does not match the ANIS_OWNER_TOKEN secret.`,
+            );
+            return;
+          }
+          setMessage(
+            `${entry.label} key verified AND installed server-side. Chat will now use ${entry.label} when it is next in the priority chain.`,
+          );
+          if (isGemini) {
+            setGeminiKey("");
+            await probeGemini();
+          } else {
+            setNewKeyValue("");
+            setNewKeyProvider("");
+          }
+        } catch (e) {
+          setMessage(
+            `${entry.label} install failed: ${e instanceof Error ? e.message : "vault unreachable"}. Check the owner token and your connection, then retry.`,
+          );
+        }
+      } else if (SERVER_HELD_PROVIDERS.has(providerId)) {
         setMessage("Nothing was stored — the doctor rejected the key.");
-      } else {
+      } else if (doctorIsOnline(rec.status)) {
+        setMessage(
+          `${entry.label}: doctor verified — ONLINE. This provider is verify-only for now; its key is not wired into the chat router yet.`,
+        );
         setNewKeyValue("");
         setNewKeyProvider("");
       }
@@ -417,9 +443,15 @@ export function ProviderHubPanel() {
             className="block font-mono text-[10px] text-muted-foreground"
             htmlFor="anis-owner-token"
           >
-            Owner token (required by the server to install the key for chat; kept in this tab
-            session only)
+            Owner token (required by the server to install ANY key for chat — Gemini, OpenRouter,
+            Groq, Mistral; kept in this tab session only)
           </label>
+          {!ownerToken.trim() && (
+            <p className="mt-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 font-mono text-[10px] text-amber-300">
+              ⚠ OWNER TOKEN IS EMPTY — the server will refuse to store any key until you paste the
+              exact ANIS_OWNER_TOKEN secret value here.
+            </p>
+          )}
           <input
             id="anis-owner-token"
             type="password"
@@ -440,15 +472,14 @@ export function ProviderHubPanel() {
         <span className="hud-label">OTHER PROVIDERS — VERIFY YOUR KEYS (API DOCTOR)</span>
         <p className="mb-3 mt-1 text-[11px] text-muted-foreground">
           Each provider is verified with a real validation call from the trusted server. A provider
-          shows ONLINE only when the provider itself accepts the key. Free tiers change — ANIS shows
-          PRICE NOT VERIFIED when current pricing cannot be confirmed.
+          shows ONLINE only when the provider itself accepts the key. OpenRouter, Groq and Mistral
+          keys are ALSO installed into the server vault (owner token required) and enabled in chat
+          automatically. Free tiers change — ANIS shows PRICE NOT VERIFIED when current pricing
+          cannot be confirmed.
         </p>
         <div className="flex flex-col gap-2">
           {KEYED_PROVIDERS.filter((p) => p.id !== "gemini").map((p) => (
-            <div
-              key={p.id}
-              className="rounded-lg border border-border/60 bg-secondary/20 p-3"
-            >
+            <div key={p.id} className="rounded-lg border border-border/60 bg-secondary/20 p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[11px] font-semibold text-foreground">
                   {p.label}

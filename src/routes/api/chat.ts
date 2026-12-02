@@ -10,10 +10,13 @@ import { GatewayError, streamChatCompletion } from "@lovable.dev/ai-gateway";
 import { z } from "zod";
 import {
   brainEndpointConfig,
+  BrainProxyAdapter,
   GeminiBrainAdapter,
   LovableGatewayAdapter,
-  OllamaAdapter,
+  OllamaResilientAdapter,
   ProviderRouter,
+  type BrainEndpoint,
+  type BrainInvokeResult,
   type RouterConfig,
 } from "@/lib/anis/providers";
 
@@ -33,7 +36,9 @@ const chatInputSchema = z.object({
     .default("assistant"),
   agentName: z.string().max(64).optional(),
   language: z.string().max(24).optional(),
-  provider: z.enum(["auto", "ollama", "gemini", "lovable-gateway"]).default("auto"),
+  provider: z
+    .enum(["auto", "ollama", "gemini", "openrouter", "groq", "mistral", "lovable-gateway"])
+    .default("auto"),
   model: z.string().max(120).optional(),
   messages: z
     .array(
@@ -66,47 +71,61 @@ const SYSTEM_PROMPTS: Record<z.infer<typeof chatInputSchema>["mode"], string> = 
 };
 
 function buildRouter(config: {
-  provider: "auto" | "ollama" | "gemini" | "lovable-gateway";
-  model?: string;
+  provider: "auto" | "ollama" | "gemini" | "openrouter" | "groq" | "mistral" | "lovable-gateway";
+  model?: string | undefined;
 }): ProviderRouter {
-  const ollama = new OllamaAdapter(process.env.ANIS_OLLAMA_URL ?? "http://127.0.0.1:11434");
+  const ollama = new OllamaResilientAdapter(
+    process.env["ANIS_OLLAMA_URL"] ?? "http://127.0.0.1:11434",
+  );
 
   // Resolve the brain endpoint from the server env first, then from the
   // public VITE_SUPABASE_URL that Vite injects into this module. The anon key
   // is public by design and is required by Supabase for function invocation.
-  const brain = brainEndpointConfig({
-    envBrainUrl: process.env.ANIS_GEMINI_BRAIN_URL ?? null,
+  const brain: BrainEndpoint = brainEndpointConfig({
+    envBrainUrl: process.env["ANIS_GEMINI_BRAIN_URL"] ?? null,
     supabaseUrl: import.meta.env["VITE_SUPABASE_URL"] ?? null,
     supabaseAnonKey:
       process.env["ANIS_SUPABASE_ANON_KEY"] ?? import.meta.env["VITE_SUPABASE_ANON_KEY"] ?? null,
   });
 
-  const gemini = new GeminiBrainAdapter(async (body) => {
-    if (!brain.url)
-      return {
-        ok: false,
-        error:
-          "gemini-brain endpoint not configured — set VITE_SUPABASE_URL (+ VITE_SUPABASE_ANON_KEY) in .env and restart the dev server.",
-        status: 503,
+  const brainInvoke =
+    (extra: Record<string, unknown>) =>
+    async (body: Record<string, unknown>): Promise<BrainInvokeResult> => {
+      if (!brain.url)
+        return {
+          ok: false,
+          error:
+            "gemini-brain endpoint not configured — set VITE_SUPABASE_URL (+ VITE_SUPABASE_ANON_KEY) in .env and restart the dev server.",
+          status: 503,
+        };
+      const res = await fetch(brain.url, {
+        method: "POST",
+        headers: brain.headers,
+        body: JSON.stringify({ ...body, ...extra }),
+        signal: AbortSignal.timeout(90_000),
+      }).catch((err: unknown) => {
+        throw new Error(err instanceof Error ? err.message : "gemini-brain unreachable");
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        configured?: boolean;
+        models?: string[];
+        text?: string;
       };
-    const res = await fetch(brain.url, {
-      method: "POST",
-      headers: brain.headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(90_000),
-    }).catch((err: unknown) => {
-      throw new Error(err instanceof Error ? err.message : "gemini-brain unreachable");
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      error?: string;
-      configured?: boolean;
-      models?: string[];
-      text?: string;
+      if (!res.ok)
+        return { ok: false, error: data.error ?? `gemini-brain ${res.status}`, status: res.status };
+      return { ok: true, configured: data.configured, models: data.models, text: data.text };
     };
-    if (!res.ok)
-      return { ok: false, error: data.error ?? `gemini-brain ${res.status}`, status: res.status };
-    return { ok: true, configured: data.configured, models: data.models, text: data.text };
-  });
+
+  const invoke = brainInvoke({});
+  const gemini = new GeminiBrainAdapter(invoke);
+  const openrouter = new BrainProxyAdapter(
+    "openrouter",
+    "OpenRouter (owner key, server-held)",
+    invoke,
+  );
+  const groq = new BrainProxyAdapter("groq", "Groq (owner key, server-held)", invoke);
+  const mistral = new BrainProxyAdapter("mistral", "Mistral (owner key, server-held)", invoke);
 
   const gateway = new LovableGatewayAdapter(
     (input, opts) => streamChatCompletion(input as never, opts) as never,
@@ -115,14 +134,14 @@ function buildRouter(config: {
   let priority: RouterConfig["priority"];
   let enabled: RouterConfig["enabledProviders"];
   if (config.provider === "auto") {
-    priority = ["ollama", "gemini", "lovable-gateway"];
-    enabled = ["ollama", "gemini", "lovable-gateway"];
+    priority = ["ollama", "gemini", "openrouter", "groq", "mistral", "lovable-gateway"];
+    enabled = ["ollama", "gemini", "openrouter", "groq", "mistral", "lovable-gateway"];
   } else {
     priority = [config.provider];
     enabled = [config.provider];
   }
 
-  return new ProviderRouter([ollama, gemini, gateway], {
+  return new ProviderRouter([ollama, gemini, openrouter, groq, mistral, gateway], {
     priority,
     enabledProviders: enabled,
     localModel: config.model ?? "qwen3:4b",
