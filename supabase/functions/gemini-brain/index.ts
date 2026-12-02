@@ -17,10 +17,20 @@
 //   POST { op: "chat", model, messages, system }           -> Gemini non-streamed reply (JSON)
 //   POST { op: "chat_stream", ... }                        -> Gemini SSE stream of text chunks
 //   POST { op: "proxy", provider, model, messages, system } -> OpenAI-compatible reply via stored key
+//
+// Key sources, in order: the server_secrets table (installed from the app),
+// then env function secrets named <PROVIDER>_API_KEY / ANIS_<PROVIDER>_API_KEY
+// (added via the Supabase dashboard).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 function keyName(provider: string): string {
   return provider === "gemini" || !provider ? "gemini_api_key" : `${provider}_api_key`;
+}
+
+/** Env-secret names that may hold a key added via the Supabase dashboard. */
+function envKeyNames(provider: string): string[] {
+  const up = (provider === "gemini" || !provider ? "gemini" : provider).toUpperCase();
+  return [`${up}_API_KEY`, `ANIS_${up}_API_KEY`];
 }
 
 // OpenAI-compatible providers whose keys can be stored in the vault and used
@@ -40,7 +50,13 @@ async function getKey(
     .select("value")
     .eq("name", keyName(provider))
     .maybeSingle();
-  return (data?.value as string) ?? null;
+  const stored = (data?.value as string) ?? null;
+  if (stored && stored.trim()) return stored.trim();
+  for (const name of envKeyNames(provider)) {
+    const v = Deno.env.get(name);
+    if (v && v.trim()) return v.trim();
+  }
+  return null;
 }
 
 async function setKey(

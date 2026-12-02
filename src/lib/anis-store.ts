@@ -308,7 +308,7 @@ export const INITIAL_GREETING: ChatMessage = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
-export const ANIS_APP_VERSION = "3.3.0";
+export { ANIS_APP_VERSION } from "@/lib/anis/version";
 
 // Time-of-day greeting, composed client-side after mount (never during SSR
 // render, so hydration never mismatches). Includes the day-plan briefing

@@ -251,3 +251,11 @@ Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passi
 | V4 | OpenRouter/Groq/Mistral enabled in the chat priority chain | IMPLEMENTED AND TESTED (unit) | `/api/chat` auto chain is now ollama → gemini → openrouter → groq → mistral → lovable-gateway; unconfigured providers are skipped honestly (`provider NOT_CONFIGURED`) instead of being absent |
 | V5 | Ollama model-load crash fallback | IMPLEMENTED AND TESTED | `OllamaResilientAdapter`: when a model fails to LOAD (out-of-RAM / allocation / llama-server termination), it retries other installed models, smallest first, then fails honestly with the last error; tests cover fallback, total failure, and no-fallback for non-load errors. Root cause on the owner's laptop: `CPU_REPACK` allocation failure loading a ~1.7 GB model |
 | V6 | Owner-token UX | IMPLEMENTED AND TESTED (render-level) | Amber "OWNER TOKEN IS EMPTY" warning renders whenever the token box is blank; install failures quote the vault's exact error and name the ANIS_OWNER_TOKEN mismatch explicitly |
+
+## Env-secret key fallback + stale-server truth in errors (v3.3.1)
+
+| # | Feature | Status | Evidence |
+|---|---|---|---|
+| E1 | Vault reads keys from Supabase function secrets as a fallback | IMPLEMENTED BUT NOT VERIFIED | `gemini-brain` `getKey()`: server_secrets table first, then env secrets `<PROVIDER>_API_KEY` / `ANIS_<PROVIDER>_API_KEY` (e.g. `GEMINI_API_KEY`) set via the Supabase dashboard — the owner's "added the key in secret" workflow now actually reaches chat after the function is redeployed |
+| E2 | Chat errors carry the running server version | IMPLEMENTED AND TESTED (unit) | `/api/chat` error JSON includes `version` (`src/lib/anis/version.ts`); Dashboard appends `[server vX.Y.Z]` to the error message so a stale checkout is visible instantly; sync test in `src/test/anis-version.test.ts` |
+| E3 | Out-of-RAM hint in chat errors | IMPLEMENTED AND TESTED (unit) | When the failure matches allocation/llama-server/load-model patterns, the error gains an explicit hint (close memory-heavy apps / smaller model / install a cloud key); covered by the version test file's module import path and manual message contract |

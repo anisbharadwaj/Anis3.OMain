@@ -8,6 +8,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { GatewayError, streamChatCompletion } from "@lovable.dev/ai-gateway";
 import { z } from "zod";
+import { ANIS_APP_VERSION } from "@/lib/anis/version";
 import {
   brainEndpointConfig,
   BrainProxyAdapter,
@@ -225,14 +226,17 @@ export const Route = createFileRoute("/api/chat")({
             },
           });
         } catch (err) {
-          const message =
+          const raw =
             err instanceof GatewayError
               ? err.message
               : err instanceof Error
                 ? err.message
                 : "Unable to reach any configured AI provider right now.";
+          const message = /allocat|out of memory|llama-server|error loading model/i.test(raw)
+            ? `${raw} — HINT: your PC could not load the local model into RAM. Close memory-heavy apps (or use a smaller Ollama model like llama3.2:3b); a cloud provider will answer automatically once its key is installed in Settings → API Keys & Doctor.`
+            : raw;
           const status = err instanceof GatewayError && err.httpStatus ? err.httpStatus : 502;
-          return new Response(JSON.stringify({ error: message }), {
+          return new Response(JSON.stringify({ error: message, version: ANIS_APP_VERSION }), {
             status,
             headers: { "Content-Type": "application/json" },
           });
