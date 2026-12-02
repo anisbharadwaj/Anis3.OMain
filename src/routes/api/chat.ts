@@ -9,15 +9,19 @@ import { createFileRoute } from "@tanstack/react-router";
 import { GatewayError, streamChatCompletion } from "@lovable.dev/ai-gateway";
 import { z } from "zod";
 import { ANIS_APP_VERSION } from "@/lib/anis/version";
+import { getKeyFrom, VAULT_PROVIDERS } from "@/lib/anis/keyfile";
 import {
   brainEndpointConfig,
   BrainProxyAdapter,
   GeminiBrainAdapter,
+  GeminiDirectAdapter,
   LovableGatewayAdapter,
   OllamaResilientAdapter,
+  OpenAICompatibleAdapter,
   ProviderRouter,
   type BrainEndpoint,
   type BrainInvokeResult,
+  type ProviderAdapter,
   type RouterConfig,
 } from "@/lib/anis/providers";
 
@@ -119,18 +123,37 @@ function buildRouter(config: {
     };
 
   const invoke = brainInvoke({});
-  const gemini = new GeminiBrainAdapter(invoke);
-  const openrouter = new BrainProxyAdapter(
-    "openrouter",
-    "OpenRouter (owner key, server-held)",
-    invoke,
-  );
-  const groq = new BrainProxyAdapter("groq", "Groq (owner key, server-held)", invoke);
-  const mistral = new BrainProxyAdapter("mistral", "Mistral (owner key, server-held)", invoke);
+
+  // Key resolution: the owner's LOCAL key file (config/api_keys.json) wins —
+  // it lives on this machine and needs no owner token or cloud vault.
+  // Without a local key, providers fall back to the Supabase vault (keys
+  // installed from the app or env secrets) via the gemini-brain function.
+  const adapters: ProviderAdapter[] = [ollama];
+  if (getKeyFrom("gemini")) {
+    adapters.push(new GeminiDirectAdapter(() => getKeyFrom("gemini")));
+  } else {
+    adapters.push(new GeminiBrainAdapter(invoke));
+  }
+  for (const p of VAULT_PROVIDERS.filter((v) => v !== "gemini")) {
+    if (getKeyFrom(p)) {
+      const base =
+        p === "openrouter"
+          ? "https://openrouter.ai/api/v1"
+          : p === "groq"
+            ? "https://api.groq.com/openai/v1"
+            : "https://api.mistral.ai/v1";
+      adapters.push(
+        new OpenAICompatibleAdapter(p, `${p} (local key file)`, base, () => getKeyFrom(p)),
+      );
+    } else {
+      adapters.push(new BrainProxyAdapter(p, `${p} (owner key, server-held)`, invoke));
+    }
+  }
 
   const gateway = new LovableGatewayAdapter(
     (input, opts) => streamChatCompletion(input as never, opts) as never,
   );
+  adapters.push(gateway);
 
   let priority: RouterConfig["priority"];
   let enabled: RouterConfig["enabledProviders"];
@@ -142,7 +165,7 @@ function buildRouter(config: {
     enabled = [config.provider];
   }
 
-  return new ProviderRouter([ollama, gemini, openrouter, groq, mistral, gateway], {
+  return new ProviderRouter(adapters, {
     priority,
     enabledProviders: enabled,
     localModel: config.model ?? "qwen3:4b",

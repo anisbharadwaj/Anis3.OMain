@@ -38,6 +38,12 @@ interface OllamaStatus {
   error?: string;
 }
 
+interface LocalKeyStatus {
+  providers: Array<{ provider: string; configured: boolean }>;
+}
+
+const LOCAL_FILE_PROVIDERS = ["gemini", "openrouter", "groq", "mistral"] as const;
+
 interface GeminiStatus {
   configured: boolean;
   models: string[];
@@ -57,6 +63,9 @@ export function ProviderHubPanel() {
   const [newKeyProvider, setNewKeyProvider] = useState<string>("");
   const [newKeyValue, setNewKeyValue] = useState("");
   const [records, setRecords] = useState<Record<string, DoctorRecord>>({});
+  const [localKeys, setLocalKeys] = useState<Record<string, boolean>>({});
+  const [localKeyInputs, setLocalKeyInputs] = useState<Record<string, string>>({});
+  const [localKeyMessage, setLocalKeyMessage] = useState<string>("");
 
   const probeOllama = useCallback(async () => {
     setBusy("ollama");
@@ -89,12 +98,78 @@ export function ProviderHubPanel() {
     }
   }, []);
 
+  const probeLocalKeys = useCallback(async () => {
+    try {
+      const res = await fetch("/api/keys");
+      if (!res.ok) return;
+      const data = (await res.json()) as LocalKeyStatus;
+      setLocalKeys(Object.fromEntries(data.providers.map((p) => [p.provider, p.configured])));
+    } catch {
+      // local key file only exists on the owner's PC — ignore elsewhere
+    }
+  }, []);
+
+  const saveLocalKey = async (provider: string) => {
+    const key = (localKeyInputs[provider] ?? "").trim();
+    setLocalKeyMessage("");
+    if (!key) {
+      setLocalKeyMessage("Paste a key first.");
+      return;
+    }
+    try {
+      const res = await fetch("/api/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op: "save", provider, key }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        providers?: Array<{ provider: string; configured: boolean }>;
+      };
+      if (!res.ok || data.error) {
+        setLocalKeyMessage(data.error ?? `Save failed (HTTP ${res.status}).`);
+        return;
+      }
+      setLocalKeys(
+        Object.fromEntries((data.providers ?? []).map((p) => [p.provider, p.configured])),
+      );
+      setLocalKeyInputs((r) => ({ ...r, [provider]: "" }));
+      setLocalKeyMessage(
+        `${provider}: key saved to the local key file (config/api_keys.json). Chat uses it immediately — no owner token, no cloud.`,
+      );
+    } catch (e) {
+      setLocalKeyMessage(e instanceof Error ? e.message : "Save failed.");
+    }
+  };
+
+  const removeLocalKey = async (provider: string) => {
+    setLocalKeyMessage("");
+    try {
+      const res = await fetch("/api/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op: "remove", provider }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok || data.error) {
+        setLocalKeyMessage(data.error ?? `Remove failed (HTTP ${res.status}).`);
+        return;
+      }
+      setLocalKeys((r) => ({ ...r, [provider]: false }));
+      setLocalKeyMessage(`${provider}: key removed from the local key file.`);
+    } catch (e) {
+      setLocalKeyMessage(e instanceof Error ? e.message : "Remove failed.");
+    }
+  };
+
   useEffect(() => {
     void probeOllama();
     void probeGemini();
+    void probeLocalKeys();
     setRecords(loadDoctorRecords());
     setOwnerToken(window.sessionStorage.getItem(OWNER_TOKEN_KEY) ?? "");
-  }, [probeGemini, probeOllama]);
+  }, [probeGemini, probeLocalKeys, probeOllama]);
 
   const verifyProviderKey = async (providerId: string) => {
     const entry = catalogEntry(providerId);
@@ -307,6 +382,58 @@ export function ProviderHubPanel() {
 
   return (
     <div className="flex flex-col gap-3">
+      {/* Local key file — Mark-LVII-style paste-and-go, no owner token needed */}
+      <div className="hud-card border border-cyan-500/30 p-4">
+        <div className="mb-2 flex items-center gap-2">
+          <KeyRound className="h-4 w-4 text-cyan-300" />
+          <span className="hud-label">QUICK KEYS — LOCAL FILE (NO OWNER TOKEN NEEDED)</span>
+        </div>
+        <p className="mb-3 text-[11px] text-muted-foreground">
+          Paste a key here and ANIS stores it in <code>config/api_keys.json</code> on this PC
+          (gitignored, never uploaded). Chat uses it immediately. For extra safety you can instead
+          use the per-provider cards below, which install keys into the encrypted cloud vault with
+          your owner token.
+        </p>
+        <div className="flex flex-col gap-2">
+          {LOCAL_FILE_PROVIDERS.map((p) => (
+            <div key={p} className="flex flex-wrap items-center gap-2">
+              <span className="w-20 font-mono text-[11px] font-semibold text-foreground">{p}</span>
+              {localKeys[p] ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[9px] text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" /> SAVED
+                </span>
+              ) : null}
+              <input
+                type="password"
+                value={localKeyInputs[p] ?? ""}
+                onChange={(e) => setLocalKeyInputs((r) => ({ ...r, [p]: e.target.value }))}
+                placeholder={`Paste ${p} key…`}
+                className="min-w-40 flex-1 rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-primary"
+              />
+              <button
+                type="button"
+                disabled={busy !== ""}
+                onClick={() => void saveLocalKey(p)}
+                className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 font-mono text-[10px] text-cyan-300 transition-colors hover:bg-cyan-500/20 disabled:opacity-40"
+              >
+                SAVE
+              </button>
+              {localKeys[p] ? (
+                <button
+                  type="button"
+                  disabled={busy !== ""}
+                  onClick={() => void removeLocalKey(p)}
+                  className="rounded border border-rose-500/40 px-2 py-1.5 font-mono text-[10px] text-rose-300 transition-colors hover:bg-rose-500/10 disabled:opacity-40"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+        {localKeyMessage && <p className="mt-2 text-[11px] text-cyan-200">{localKeyMessage}</p>}
+      </div>
+
       {/* Ollama — local, no key */}
       <div className="hud-card p-4">
         <div className="mb-2 flex items-center gap-2">

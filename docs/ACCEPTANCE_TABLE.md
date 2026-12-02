@@ -259,3 +259,12 @@ Same status vocabulary. Test evidence: `npm test` → **10 files, 81 tests passi
 | E1 | Vault reads keys from Supabase function secrets as a fallback | IMPLEMENTED BUT NOT VERIFIED | `gemini-brain` `getKey()`: server_secrets table first, then env secrets `<PROVIDER>_API_KEY` / `ANIS_<PROVIDER>_API_KEY` (e.g. `GEMINI_API_KEY`) set via the Supabase dashboard — the owner's "added the key in secret" workflow now actually reaches chat after the function is redeployed |
 | E2 | Chat errors carry the running server version | IMPLEMENTED AND TESTED (unit) | `/api/chat` error JSON includes `version` (`src/lib/anis/version.ts`); Dashboard appends `[server vX.Y.Z]` to the error message so a stale checkout is visible instantly; sync test in `src/test/anis-version.test.ts` |
 | E3 | Out-of-RAM hint in chat errors | IMPLEMENTED AND TESTED (unit) | When the failure matches allocation/llama-server/load-model patterns, the error gains an explicit hint (close memory-heavy apps / smaller model / install a cloud key); covered by the version test file's module import path and manual message contract |
+
+## Local key file — Mark-LVII-style quick keys (v3.4.0)
+
+| # | Feature | Status | Evidence |
+|---|---|---|---|
+| L1 | Local `config/api_keys.json` key store | IMPLEMENTED AND TESTED | `src/lib/anis/keyfile.ts` adapts FatihMakes/Mark-LVII's `config_manager.py` design: atomic writes (`.tmp` + rename), Windows EPERM retries, unreadable file preserved as `api_keys.json.broken-<time>`, string-only values; unit tests cover save/remove/status/broken-file recovery in `src/test/anis-keyfile.test.ts` |
+| L2 | `/api/keys` route (save/remove/status, values never returned) | IMPLEMENTED AND TESTED | Server-only route; GET returns configured booleans only; POST validates with the doctor's format rules before writing; works only on the owner's PC |
+| L3 | Local file keys win over the cloud vault | IMPLEMENTED AND TESTED (unit) | `/api/chat` resolution: local key file first (Gemini goes direct to Google via `GeminiDirectAdapter`; OpenRouter/Groq/Mistral via `OpenAICompatibleAdapter`), then the Supabase vault/env fallback |
+| L4 | Quick Keys card in Provider Hub (no owner token) | IMPLEMENTED AND TESTED (render-level) | Paste + SAVE + remove per provider with SAVED badges; failure messages quote the exact error. Keys live on the owner's PC and are gitignored |

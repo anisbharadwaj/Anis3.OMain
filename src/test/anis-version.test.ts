@@ -7,6 +7,6 @@ describe("ANIS_APP_VERSION", () => {
   it("keeps the standalone version module and the client store in sync", () => {
     expect(ANIS_APP_VERSION).toBe(STORE_VERSION);
     expect(ANIS_APP_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(ANIS_APP_VERSION).toBe("3.3.1");
+    expect(ANIS_APP_VERSION).toBe("3.4.0");
   });
 });
