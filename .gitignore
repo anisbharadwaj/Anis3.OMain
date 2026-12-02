@@ -31,3 +31,8 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# ANIS local API-key file (Mark-LVII-style local config — never commit keys)
+config/api_keys.json
+config/api_keys.json.tmp
+config/api_keys.json.broken-*

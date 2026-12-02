@@ -451,6 +451,98 @@ export class GeminiBrainAdapter implements ProviderAdapter {
 }
 
 // ---------------------------------------------------------------------------
+// Gemini DIRECT adapter — calls Google from this trusted server with a key
+// from the owner's LOCAL key file (config/api_keys.json). Used when the file
+// has a Gemini key, so chat works even with no Supabase vault configured.
+// ---------------------------------------------------------------------------
+
+const GEMINI_LIST_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+
+export class GeminiDirectAdapter implements ProviderAdapter {
+  id: ProviderId = "gemini";
+  label = "Google Gemini (local key file)";
+  requiresKey = true;
+
+  constructor(
+    private readonly getKey: () => string | null,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async healthCheck(): Promise<ProviderHealth> {
+    const models = await this.listModels();
+    return models.length > 0 ? "REACHABLE" : "NOT_CONFIGURED";
+  }
+
+  async listModels(): Promise<string[]> {
+    const key = this.getKey();
+    if (!key) return [];
+    try {
+      const res = await this.fetchImpl(GEMINI_LIST_URL, {
+        headers: { "x-goog-api-key": key },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { models?: Array<{ name?: string }> };
+      return (data.models ?? [])
+        .map((m) => (m.name ?? "").replace(/^models\//, ""))
+        .filter((n) => n && n.includes("gemini"));
+    } catch {
+      return [];
+    }
+  }
+
+  async chat(options: ChatOptions): Promise<ChatResult> {
+    const started = Date.now();
+    const key = this.getKey();
+    if (!key) {
+      throw {
+        kind: "PROVIDER_UNAVAILABLE",
+        message: "No Gemini key in the local key file.",
+        retryable: false,
+      } as NormalizedProviderError;
+    }
+    const contents = options.messages.map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }],
+    }));
+    const payload: Record<string, unknown> = {
+      contents,
+      generationConfig: {
+        temperature: options.temperature ?? 0.8,
+        ...(options.maxTokens ? { maxOutputTokens: options.maxTokens } : {}),
+      },
+    };
+    if (options.system) payload["systemInstruction"] = { parts: [{ text: options.system }] };
+    const model = options.model || "gemini-2.0-flash";
+    const res = await this.fetchImpl(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify(payload),
+        ...(options.signal ? { signal: options.signal } : {}),
+      },
+    );
+    if (!res.ok) {
+      const msg = await res.text().catch(() => `Google responded ${res.status}`);
+      throw normalizeError(res.status, msg.slice(0, 300));
+    }
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+    };
+    return {
+      text: data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "",
+      provider: "gemini",
+      model,
+      inputTokens: data.usageMetadata?.promptTokenCount ?? null,
+      outputTokens: data.usageMetadata?.candidatesTokenCount ?? null,
+      latencyMs: Date.now() - started,
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Vault-backed OpenAI-compatible adapters (OpenRouter, Groq, Mistral) — call
 // the gemini-brain Edge Function's proxy op so the key stays in the server
 // vault and the browser/server code never handles the raw key value.
