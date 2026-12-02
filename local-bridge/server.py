@@ -16,6 +16,7 @@ Python 3.11+ on Windows 10/11. No third-party packages required.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -63,6 +64,10 @@ ACTION_ALLOWLIST = {
     "app.launch": True,         # requires owner approval
     "settings.open": True,      # requires owner approval
     "screenshot.capture": True, # requires owner approval
+    "input.type": True,      # owner consent (ANIS_ACTUATOR_FULL=1)
+    "input.keys": True,      # owner consent (ANIS_ACTUATOR_FULL=1)
+    "window.focus": True,    # owner consent (ANIS_ACTUATOR_FULL=1)
+    "window.close": True,    # owner consent (ANIS_ACTUATOR_FULL=1)
 }
 
 APPROVED_ACTIONS_LOG_TABLE = "action_log"
@@ -258,6 +263,78 @@ def power_action(kind: str) -> dict:
         "Cancel with: shutdown /a" if kind in ("shutdown", "restart") else "")}
 
 
+def _ps(script: str, timeout: int = 25):
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        return (out.returncode == 0, (out.stdout or "").strip()[:400])
+    except Exception:
+        return (False, "")
+
+
+def set_clipboard(text: str) -> bool:
+    enc = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    ok, _ = _ps(
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+        "Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString("
+        "[Convert]::FromBase64String('" + enc + "')))"
+    )
+    return ok
+
+
+def input_type(text: str):
+    if not text or len(text) > 20000:
+        return {"error": "TEXT_TOO_LONG"}
+    if not set_clipboard(text):
+        return {"error": "CLIPBOARD_FAILED"}
+    time.sleep(0.25)
+    _ps("Add-Type -AssemblyName System.Windows.Forms; "
+        "[System.Windows.Forms.SendKeys]::SendWait('^v')")
+    return {"typed": len(text)}
+
+
+_SENDKEYS_SAFE = set("abcdefghijklmnopqrstuvwxyz0123456789^%+(){}~ ")
+
+
+def input_keys(sequence: str):
+    seq = str(sequence or "").strip()
+    if not seq or len(seq) > 40:
+        return {"error": "INVALID_KEYS"}
+    if not set(seq.lower()) <= _SENDKEYS_SAFE:
+        return {"error": "UNSAFE_KEY_SEQUENCE"}
+    _ps("Add-Type -AssemblyName System.Windows.Forms; "
+        "[System.Windows.Forms.SendKeys]::SendWait('" + seq + "')")
+    return {"pressed": seq}
+
+
+_WINDOW_PS = (
+    "$p = Get-Process | Where-Object { $_.MainWindowTitle -like '*__T__*' } "
+    "| Select-Object -First 1; "
+    "if (-not $p) { 'NOT_FOUND' } else { "
+    "try { Add-Type -AssemblyName Microsoft.VisualBasic; "
+    "[Microsoft.VisualBasic.Interaction]::AppActivate($p.Id); "
+    "Start-Sleep -Milliseconds 450; 'ACTIVE' } catch { 'NOT_FOUND' } }"
+)
+
+
+def window_focus(title: str):
+    safe = "".join(c for c in str(title or "") if c.isalnum() or c in " .-_")
+    if not safe or len(safe) > 60:
+        return {"error": "INVALID_TITLE"}
+    ok, out = _ps(_WINDOW_PS.replace("__T__", safe), timeout=20)
+    if ok and "ACTIVE" in out:
+        return {"focused": safe}
+    return {"error": "WINDOW_NOT_FOUND"}
+
+
+def window_close():
+    _ps("Add-Type -AssemblyName System.Windows.Forms; "
+        "[System.Windows.Forms.SendKeys]::SendWait('%{F4}')")
+    return {"closed": "active window"}
+
+
 def run_action(action: str, params: dict, approved: bool) -> dict:
     if action not in ACTION_ALLOWLIST:
         return {"error": f"ACTION_NOT_ALLOWED: '{action}' is not on the fixed allowlist."}
@@ -315,11 +392,24 @@ def run_action(action: str, params: dict, approved: bool) -> dict:
         subprocess.Popen([target], shell=False, check=False)
         return {"launched": target}
     if action == "settings.open":
-        page = params.get("page", "home")
-        subprocess.Popen(["control", page], shell=False, check=False)
-        return {"opened": page}
+        page = str(params.get("page", "") or "")
+        if page.startswith("ms-settings"):
+            subprocess.Popen(["cmd", "/c", "start", "", page], shell=False, check=False)
+        elif page:
+            subprocess.Popen(["control", page], shell=False, check=False)
+        else:
+            subprocess.Popen(["control"], shell=False, check=False)
+        return {"opened": page or "control panel"}
     if action == "screenshot.capture":
         return {"error": "NOT_IMPLEMENTED", "message": "Screenshot capture needs owner-consented Pillow setup; not bundled."}
+    if action == "input.type":
+        return input_type(str(params.get("text", "")))
+    if action == "input.keys":
+        return input_keys(str(params.get("sequence", "")))
+    if action == "window.focus":
+        return window_focus(str(params.get("title", "")))
+    if action == "window.close":
+        return window_close()
     if action == "file.move":
         src, dst = params.get("src", ""), params.get("dst", "")
         if not os.path.exists(src):
