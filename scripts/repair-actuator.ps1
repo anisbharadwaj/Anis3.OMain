@@ -30,6 +30,18 @@ if (-not $pyCmd) { Fail 'Python not found on PATH' }
 $pyExe = $pyCmd.Source
 Ok "python $pyExe"
 
+# ---------------------------------------------------------- 0. current state
+Step 'Current state of your server.py (before any fix)'
+$curPy = Join-Path $repo 'local-bridge\server.py'
+if (Test-Path $curPy) {
+    $curLines = (Get-Content $curPy).Count
+    $curMain  = Select-String -Path $curPy -Pattern 'def main' -Quiet
+    $curGuard = Select-String -Path $curPy -Pattern '__main__' -Quiet
+    Write-Host ("     installed file: $curLines lines, def main: $curMain, __main__: $curGuard") -ForegroundColor Yellow
+} else {
+    Write-Host '     local-bridge\server.py does not exist' -ForegroundColor Yellow
+}
+
 # ---------------------------------------------------------- 1. download
 Step 'Downloading verified bridge + actuator from GitHub (exact bytes, no pasting)'
 $serverPy = Join-Path $repo 'local-bridge\server.py'
@@ -86,8 +98,10 @@ $env:ANIS_ACTUATOR_FULL = '1'
 Ok 'env set from .env (token hidden) - bridge and app will inherit the SAME token'
 
 # ---------------------------------------------------------- 5. start + pair test
-Step 'Starting bridge'
-Start-Process powershell -ArgumentList '-NoExit', '-Command', "& '$pyExe' 'local-bridge\server.py'" -WorkingDirectory $repo
+Step 'Starting bridge (output captured to local-bridge\bridge.out)'
+$outLog = Join-Path $repo 'local-bridge\bridge.out'
+Remove-Item $outLog -Force -ErrorAction SilentlyContinue
+Start-Process powershell -ArgumentList '-NoExit', '-Command', "& '$pyExe' 'local-bridge\server.py' *>&1 | Tee-Object -FilePath 'local-bridge\bridge.out'" -WorkingDirectory $repo
 $health = $false
 foreach ($i in 1..15) {
     try {
@@ -95,8 +109,28 @@ foreach ($i in 1..15) {
         if ($r.StatusCode -eq 200) { $health = $true; break }
     } catch { Start-Sleep -Milliseconds 800 }
 }
-if (-not $health) { Fail 'bridge did not come up - paste the bridge window contents to me' }
-Ok 'bridge UP'
+if ($health) {
+    Ok 'bridge UP'
+} else {
+    Bad 'bridge did not come up - diagnosing automatically'
+    Step 'What the bridge window printed (from bridge.out)'
+    $captured = Get-Content $outLog -ErrorAction SilentlyContinue
+    if ($captured) { $captured | Select-Object -First 40 | ForEach-Object { Write-Host "     | $_" -ForegroundColor Yellow } }
+    else { Write-Host '     (bridge.out is empty or missing)' -ForegroundColor Yellow }
+    Step 'Running the bridge in THIS window for 8 seconds to catch the real error'
+    $job = Start-Job -ScriptBlock { Set-Location $using:repo; & $using:pyExe 'local-bridge\server.py' *>&1 | Out-String }
+    if (Wait-Job $job -Timeout 8) { }
+    else { Stop-Job $job }
+    $fgOut = (Receive-Job $job) -join "`n"
+    Remove-Job $job -Force -ErrorAction SilentlyContinue
+    if ($fgOut.Trim()) {
+        Write-Host '     bridge printed this before stopping:' -ForegroundColor Yellow
+        $fgOut -split "`n" | Select-Object -First 40 | ForEach-Object { Write-Host "     | $_" -ForegroundColor Yellow }
+    } else {
+        Write-Host '     bridge ran silently for 8s with no output (killed by the timeout)' -ForegroundColor Yellow
+    }
+    Fail 'bridge did not come up - paste the ENTIRE output above to me'
+}
 
 Step 'Direct /pair test with the .env token'
 $pairOk = $false
