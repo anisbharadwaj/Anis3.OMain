@@ -309,6 +309,43 @@ export class LovableGatewayAdapter implements ProviderAdapter {
 // gemini-brain Edge Function (the browser never touches the key).
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Gemini brain endpoint resolution
+// ---------------------------------------------------------------------------
+
+export interface BrainEndpoint {
+  url: string | null;
+  headers: Record<string, string>;
+}
+
+/**
+ * Resolves the gemini-brain Edge Function endpoint and the headers needed to
+ * call it from a trusted backend. Priority: explicit env URL, then the public
+ * VITE_SUPABASE_URL + /functions/v1/gemini-brain. Supabase functions require
+ * the (public) anon key as Bearer/apikey — without it the platform returns 401
+ * even though the Gemini key itself is stored server-side.
+ */
+export function brainEndpointConfig(input: {
+  envBrainUrl?: string | null;
+  supabaseUrl?: string | null;
+  supabaseAnonKey?: string | null;
+}): BrainEndpoint {
+  const direct = input.envBrainUrl?.trim() || null;
+  const base = input.supabaseUrl?.trim() || "";
+  const derived =
+    /^https:\/\/.+/.test(base) && !base.includes("placeholder")
+      ? `${base.replace(/\/+$/, "")}/functions/v1/gemini-brain`
+      : null;
+  const url = direct || derived;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const key = input.supabaseAnonKey?.trim() || "";
+  if (url && key && !key.includes("placeholder")) {
+    headers["Authorization"] = `Bearer ${key}`;
+    headers["apikey"] = key;
+  }
+  return { url, headers };
+}
+
 export class GeminiBrainAdapter implements ProviderAdapter {
   id: ProviderId = "gemini";
   label = "Google Gemini (owner key, server-held)";

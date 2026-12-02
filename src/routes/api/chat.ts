@@ -9,6 +9,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { GatewayError, streamChatCompletion } from "@lovable.dev/ai-gateway";
 import { z } from "zod";
 import {
+  brainEndpointConfig,
   GeminiBrainAdapter,
   LovableGatewayAdapter,
   OllamaAdapter,
@@ -70,13 +71,27 @@ function buildRouter(config: {
 }): ProviderRouter {
   const ollama = new OllamaAdapter(process.env.ANIS_OLLAMA_URL ?? "http://127.0.0.1:11434");
 
+  // Resolve the brain endpoint from the server env first, then from the
+  // public VITE_SUPABASE_URL that Vite injects into this module. The anon key
+  // is public by design and is required by Supabase for function invocation.
+  const brain = brainEndpointConfig({
+    envBrainUrl: process.env.ANIS_GEMINI_BRAIN_URL ?? null,
+    supabaseUrl: import.meta.env["VITE_SUPABASE_URL"] ?? null,
+    supabaseAnonKey:
+      process.env["ANIS_SUPABASE_ANON_KEY"] ?? import.meta.env["VITE_SUPABASE_ANON_KEY"] ?? null,
+  });
+
   const gemini = new GeminiBrainAdapter(async (body) => {
-    const fnUrl = process.env.ANIS_GEMINI_BRAIN_URL;
-    if (!fnUrl)
-      return { ok: false, error: "gemini-brain URL not configured on this server.", status: 503 };
-    const res = await fetch(fnUrl, {
+    if (!brain.url)
+      return {
+        ok: false,
+        error:
+          "gemini-brain endpoint not configured — set VITE_SUPABASE_URL (+ VITE_SUPABASE_ANON_KEY) in .env and restart the dev server.",
+        status: 503,
+      };
+    const res = await fetch(brain.url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: brain.headers,
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(90_000),
     }).catch((err: unknown) => {

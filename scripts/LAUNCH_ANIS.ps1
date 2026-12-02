@@ -16,6 +16,25 @@ function Test-PortUp([int]$p) {
     return $c
 }
 
+# Give the server-side chat route the gemini-brain endpoint and anon key from
+# .env so the verified owner key actually powers chat (not just the badge).
+$envFile = Join-Path $repoRoot ".env"
+if (Test-Path $envFile) {
+    Get-Content $envFile | ForEach-Object {
+        if ($_ -match '^\s*VITE_SUPABASE_URL\s*=\s*(.+?)\s*$') {
+            $env:ANIS_GEMINI_BRAIN_URL = "$($Matches[1].Trim())/functions/v1/gemini-brain"
+        }
+        if ($_ -match '^\s*VITE_SUPABASE_ANON_KEY\s*=\s*(.+?)\s*$') {
+            $env:ANIS_SUPABASE_ANON_KEY = $Matches[1].Trim()
+        }
+    }
+    if ($env:ANIS_GEMINI_BRAIN_URL) {
+        Write-Host "==> gemini-brain endpoint: $env:ANIS_GEMINI_BRAIN_URL" -ForegroundColor DarkGray
+    } else {
+        Write-Host "    NOTE: .env has no VITE_SUPABASE_URL - Gemini chat will be unavailable." -ForegroundColor Yellow
+    }
+}
+
 $serverStartedByUs = $false
 if (-not (Test-PortUp $port)) {
     Write-Host "==> Starting the ANIS server on port $port..." -ForegroundColor Cyan
