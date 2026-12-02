@@ -399,8 +399,8 @@ export function ProviderHubPanel() {
             className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 font-mono text-[11px] text-cyan-300 transition-colors hover:bg-cyan-500/20 disabled:opacity-40"
           >
             {busy === "verify:gemini"
-              ? "VERIFYING…"
-              : "VERIFY & ACTIVATE KEY (doctor verifies + installs)"}
+              ? "ACTIVATING…"
+              : "ADD & ACTIVATE KEY (doctor verifies + installs)"}
           </button>
           <button
             type="button"
