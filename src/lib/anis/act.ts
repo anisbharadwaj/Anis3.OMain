@@ -4,6 +4,9 @@
 // success. No power actions (shutdown/restart/lock/sleep) are planned here.
 // Supports filler words ("ok please open youtube") and chained commands
 // ("open youtube and then open notepad", "type hello then press enter").
+// Consent rule: normal work (apps, sites, typing, keys, window focus/close)
+// runs freely on the owner's command; only system-state changes (opening
+// Settings pages) need consent.
 
 export interface ActuatorStep {
   action: string;
@@ -151,7 +154,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
           action: "app.launch",
           params: { target: exe },
           say: `Launching ${exe}`,
-          needsConsent: true,
+          needsConsent: false,
         });
         return steps;
       }
@@ -172,7 +175,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
         action: "input.type",
         params: { text },
         say: `Typing ${text.length} character(s) into the active window`,
-        needsConsent: true,
+        needsConsent: false,
       });
       return steps;
     }
@@ -186,7 +189,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
         action: "input.keys",
         params: { sequence: seq },
         say: "Pressing the requested keys",
-        needsConsent: true,
+        needsConsent: false,
       });
       return steps;
     }
@@ -197,7 +200,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
       action: "window.close",
       params: {},
       say: "Closing the active window",
-      needsConsent: true,
+      needsConsent: false,
     });
     return steps;
   }
@@ -210,7 +213,7 @@ function planSingle(cleaned: string): ActuatorStep[] | null {
         action: "window.focus",
         params: { title },
         say: `Focusing the window "${title}"`,
-        needsConsent: true,
+        needsConsent: false,
       });
       return steps;
     }
@@ -312,7 +315,7 @@ export async function tryAction(input: string): Promise<string | null> {
 
   for (const step of steps) {
     if (step.needsConsent && !full) {
-      return `[CONSENT NEEDED] "${step.say}" acts on your PC beyond opening a web page. Set ANIS_ACTUATOR_FULL=1 in .env once to give standing consent, then restart ANIS.`;
+      return `[CONSENT NEEDED] "${step.say}" changes system settings, so I need your permission first. Set ANIS_ACTUATOR_FULL=1 in .env once to give standing consent, then restart ANIS.`;
     }
     const res = await bridgeCall(step);
     if (!res.ok) {
