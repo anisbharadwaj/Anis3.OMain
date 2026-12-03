@@ -49,7 +49,6 @@ interface GeminiStatus {
   models: string[];
 }
 
-const OWNER_TOKEN_KEY = "anis3_owner_token_session";
 const KEYED_PROVIDERS = PROVIDER_CATALOG.filter((p) => p.requiresKey);
 const SERVER_HELD_PROVIDERS = new Set(["gemini", "openrouter", "groq", "mistral"]);
 
@@ -59,7 +58,6 @@ export function ProviderHubPanel() {
   const [busy, setBusy] = useState<string>("");
   const [message, setMessage] = useState<string>("");
   const [geminiKey, setGeminiKey] = useState("");
-  const [ownerToken, setOwnerToken] = useState("");
   const [newKeyProvider, setNewKeyProvider] = useState<string>("");
   const [newKeyValue, setNewKeyValue] = useState("");
   const [records, setRecords] = useState<Record<string, DoctorRecord>>({});
@@ -83,14 +81,8 @@ export function ProviderHubPanel() {
   const probeGemini = useCallback(async () => {
     setBusy("gemini");
     try {
-      const { SUPABASE_CONFIGURED } = await import("@/lib/supabase");
-      if (!SUPABASE_CONFIGURED) {
-        setGemini({ configured: false, models: [] });
-        return;
-      }
       const { brain } = await import("@/lib/supabase");
-      const s = await brain.status();
-      setGemini(s);
+      setGemini(await brain.status());
     } catch {
       setGemini({ configured: false, models: [] });
     } finally {
@@ -168,7 +160,6 @@ export function ProviderHubPanel() {
     void probeGemini();
     void probeLocalKeys();
     setRecords(loadDoctorRecords());
-    setOwnerToken(window.sessionStorage.getItem(OWNER_TOKEN_KEY) ?? "");
   }, [probeGemini, probeLocalKeys, probeOllama]);
 
   const verifyProviderKey = async (providerId: string) => {
@@ -228,26 +219,16 @@ export function ProviderHubPanel() {
       if (doctorIsOnline(rec.status)) setMessage(`${entry.label}: doctor verified — ONLINE.`);
 
       // Verified keys for vault-capable providers are installed server-side so
-      // chat can actually use them — not just Gemini.
+      // chat can actually use them — not just Gemini. The server verifies the
+      // key with the provider AGAIN before storing; a key is never saved on
+      // the doctor's word alone.
       if (SERVER_HELD_PROVIDERS.has(providerId) && doctorIsOnline(rec.status)) {
-        const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
-        if (!SUPABASE_CONFIGURED) {
-          setMessage(
-            "Key verified with the provider, but the cloud vault is not configured in this environment, so it cannot be installed for chat yet.",
-          );
-          return;
-        }
-        if (!ownerToken.trim()) {
-          setMessage(
-            `${entry.label} key verified, but NOT installed: the owner-token box is empty. Paste the exact ANIS_OWNER_TOKEN secret value into the owner-token box (Gemini card), then add the key again.`,
-          );
-          return;
-        }
+        const { brain } = await import("@/lib/supabase");
         try {
-          const s = await brain.setKey(key, ownerToken, providerId);
+          const s = await brain.setKey(key, undefined, providerId);
           if (!s.ok) {
             setMessage(
-              `${entry.label} key verified but NOT installed — the vault refused: ${s.error ?? "unknown error"}. If it mentions owner authorization, the owner token does not match the ANIS_OWNER_TOKEN secret.`,
+              `${entry.label} key verified but NOT installed — the vault refused: ${s.error ?? "unknown error"}.`,
             );
             return;
           }
@@ -263,7 +244,7 @@ export function ProviderHubPanel() {
           }
         } catch (e) {
           setMessage(
-            `${entry.label} install failed: ${e instanceof Error ? e.message : "vault unreachable"}. Check the owner token and your connection, then retry.`,
+            `${entry.label} install failed: ${e instanceof Error ? e.message : "vault unreachable"}. Check your connection, then retry.`,
           );
         }
       } else if (SERVER_HELD_PROVIDERS.has(providerId)) {
@@ -285,13 +266,9 @@ export function ProviderHubPanel() {
   const removeKey = async () => {
     setBusy("remove");
     try {
-      const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
-      if (SUPABASE_CONFIGURED) {
-        await brain.removeKey(ownerToken || undefined);
-        setMessage("Key removed from the server.");
-      } else {
-        setMessage("Cloud vault not configured — nothing to remove.");
-      }
+      const { brain } = await import("@/lib/supabase");
+      await brain.removeKey();
+      setMessage("Key removed from the server.");
       setDoctorRecordCleared("gemini");
       await probeGemini();
     } catch (e) {
@@ -565,32 +542,6 @@ export function ProviderHubPanel() {
           </button>
         </div>
         {renderDoctorDetail("gemini")}
-        <div className="mt-2">
-          <label
-            className="block font-mono text-[10px] text-muted-foreground"
-            htmlFor="anis-owner-token"
-          >
-            Owner token (required by the server to install ANY key for chat — Gemini, OpenRouter,
-            Groq, Mistral; kept in this tab session only)
-          </label>
-          {!ownerToken.trim() && (
-            <p className="mt-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 font-mono text-[10px] text-amber-300">
-              ⚠ OWNER TOKEN IS EMPTY — the server will refuse to store any key until you paste the
-              exact ANIS_OWNER_TOKEN secret value here.
-            </p>
-          )}
-          <input
-            id="anis-owner-token"
-            type="password"
-            value={ownerToken}
-            onChange={(e) => {
-              setOwnerToken(e.target.value);
-              window.sessionStorage.setItem(OWNER_TOKEN_KEY, e.target.value);
-            }}
-            placeholder="ANIS_OWNER_TOKEN configured as a gemini-brain secret"
-            className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-primary"
-          />
-        </div>
         {message && <p className="mt-2 text-[11px] text-muted-foreground">{message}</p>}
       </div>
 

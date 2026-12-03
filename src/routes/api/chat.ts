@@ -1,26 +1,22 @@
 // ANIS 3.0 — Unified chat route. This is the ONLY chat entry point.
 // It routes through the ProviderRouter: local Ollama first (owner's existing
-// install at 127.0.0.1:11434), then Gemini via the owner's server-held key
-// (gemini-brain Edge Function), then the Lovable gateway as a clearly
-// labelled optional fallback. The provider actually used is announced in the
-// stream's [PROVIDER] meta event so the UI can display the truth.
+// install at 127.0.0.1:11434), then the owner's verified keys (Gemini,
+// OpenRouter, Groq, Mistral — from the server vault or the local key file),
+// then the Lovable gateway as a clearly labelled optional fallback. The
+// provider actually used is announced in the stream's first meta event.
 
 import { createFileRoute } from "@tanstack/react-router";
 import { GatewayError, streamChatCompletion } from "@lovable.dev/ai-gateway";
 import { z } from "zod";
 import { ANIS_APP_VERSION } from "@/lib/anis/version";
-import { getKeyFrom, VAULT_PROVIDERS } from "@/lib/anis/keyfile";
+import { getKeyFrom } from "@/lib/anis/keyfile";
+import { getVaultKey, VAULT_KEY_PROVIDERS, type VaultKeyProvider } from "@/lib/anis/vault-server";
 import {
-  brainEndpointConfig,
-  BrainProxyAdapter,
-  GeminiBrainAdapter,
   GeminiDirectAdapter,
   LovableGatewayAdapter,
   OllamaResilientAdapter,
   OpenAICompatibleAdapter,
   ProviderRouter,
-  type BrainEndpoint,
-  type BrainInvokeResult,
   type ProviderAdapter,
   type RouterConfig,
 } from "@/lib/anis/providers";
@@ -41,6 +37,7 @@ const chatInputSchema = z.object({
     .default("assistant"),
   agentName: z.string().max(64).optional(),
   language: z.string().max(24).optional(),
+  system: z.string().max(2000).optional(),
   provider: z
     .enum(["auto", "ollama", "gemini", "openrouter", "groq", "mistral", "lovable-gateway"])
     .default("auto"),
@@ -55,6 +52,15 @@ const chatInputSchema = z.object({
     .min(1)
     .max(40),
 });
+
+// ANIS 3.0 identity + resolution rules (master spec): crisp holographic
+// assistant, hallucination suppression, language mirroring, honest limits.
+const ANIS_CORE_DIRECTIVE =
+  "You are ANIS 3.0 (Advanced Neural Interface System), the owner's holographic AI. " +
+  "Rules: be crisp and practical; strip filler and pleasantries; mirror the user's language automatically; " +
+  "flag low-confidence facts instead of guessing; never claim an action executed unless it truly did; " +
+  "default to Windows-compatible logic for OS tasks; list required dependencies in any script; " +
+  "use clean Markdown (tables for complex data) and spoken-friendly bullets for voice output.";
 
 const SYSTEM_PROMPTS: Record<z.infer<typeof chatInputSchema>["mode"], string> = {
   assistant:
@@ -75,78 +81,39 @@ const SYSTEM_PROMPTS: Record<z.infer<typeof chatInputSchema>["mode"], string> = 
     "You are ANIS 3.0 Settings, Security & System Center. Guide the owner on permission tiers (OBSERVE/ASSIST/EXECUTE), approvals, voice/face configuration, and privacy safety.",
 };
 
-function buildRouter(config: {
+const OPENAI_COMPATIBLE_BASES: Record<Exclude<VaultKeyProvider, "gemini">, string> = {
+  openrouter: "https://openrouter.ai/api/v1",
+  groq: "https://api.groq.com/openai/v1",
+  mistral: "https://api.mistral.ai/v1",
+};
+
+async function resolveKey(p: VaultKeyProvider): Promise<string | null> {
+  return getKeyFrom(p) ?? (await getVaultKey(p));
+}
+
+async function buildRouter(config: {
   provider: "auto" | "ollama" | "gemini" | "openrouter" | "groq" | "mistral" | "lovable-gateway";
   model?: string | undefined;
-}): ProviderRouter {
+}): Promise<ProviderRouter> {
   const ollama = new OllamaResilientAdapter(
     process.env["ANIS_OLLAMA_URL"] ?? "http://127.0.0.1:11434",
   );
 
-  // Resolve the brain endpoint from the server env first, then from the
-  // public VITE_SUPABASE_URL that Vite injects into this module. The anon key
-  // is public by design and is required by Supabase for function invocation.
-  const brain: BrainEndpoint = brainEndpointConfig({
-    envBrainUrl: process.env["ANIS_GEMINI_BRAIN_URL"] ?? null,
-    supabaseUrl: import.meta.env["VITE_SUPABASE_URL"] ?? null,
-    supabaseAnonKey:
-      process.env["ANIS_SUPABASE_ANON_KEY"] ?? import.meta.env["VITE_SUPABASE_ANON_KEY"] ?? null,
-  });
-
-  const brainInvoke =
-    (extra: Record<string, unknown>) =>
-    async (body: Record<string, unknown>): Promise<BrainInvokeResult> => {
-      if (!brain.url)
-        return {
-          ok: false,
-          error:
-            "gemini-brain endpoint not configured — set VITE_SUPABASE_URL (+ VITE_SUPABASE_ANON_KEY) in .env and restart the dev server.",
-          status: 503,
-        };
-      const res = await fetch(brain.url, {
-        method: "POST",
-        headers: brain.headers,
-        body: JSON.stringify({ ...body, ...extra }),
-        signal: AbortSignal.timeout(90_000),
-      }).catch((err: unknown) => {
-        throw new Error(err instanceof Error ? err.message : "gemini-brain unreachable");
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        configured?: boolean;
-        models?: string[];
-        text?: string;
-      };
-      if (!res.ok)
-        return { ok: false, error: data.error ?? `gemini-brain ${res.status}`, status: res.status };
-      return { ok: true, configured: data.configured, models: data.models, text: data.text };
-    };
-
-  const invoke = brainInvoke({});
-
-  // Key resolution: the owner's LOCAL key file (config/api_keys.json) wins —
-  // it lives on this machine and needs no owner token or cloud vault.
-  // Without a local key, providers fall back to the Supabase vault (keys
-  // installed from the app or env secrets) via the gemini-brain function.
   const adapters: ProviderAdapter[] = [ollama];
-  if (getKeyFrom("gemini")) {
-    adapters.push(new GeminiDirectAdapter(() => getKeyFrom("gemini")));
-  } else {
-    adapters.push(new GeminiBrainAdapter(invoke));
-  }
-  for (const p of VAULT_PROVIDERS.filter((v) => v !== "gemini")) {
-    if (getKeyFrom(p)) {
-      const base =
-        p === "openrouter"
-          ? "https://openrouter.ai/api/v1"
-          : p === "groq"
-            ? "https://api.groq.com/openai/v1"
-            : "https://api.mistral.ai/v1";
+
+  // Key resolution order: the owner's LOCAL key file (config/api_keys.json)
+  // first, then the server vault (keys installed from the app after a real
+  // provider-verified check). Only adapters with a real key are registered —
+  // the router then reports skipped-with-reason instead of failing blindly.
+  const geminiKey = await resolveKey("gemini");
+  if (geminiKey) adapters.push(new GeminiDirectAdapter(() => geminiKey));
+
+  for (const p of ["openrouter", "groq", "mistral"] as const) {
+    const key = await resolveKey(p);
+    if (key) {
       adapters.push(
-        new OpenAICompatibleAdapter(p, `${p} (local key file)`, base, () => getKeyFrom(p)),
+        new OpenAICompatibleAdapter(p, `${p} (owner key)`, OPENAI_COMPATIBLE_BASES[p], () => key),
       );
-    } else {
-      adapters.push(new BrainProxyAdapter(p, `${p} (owner key, server-held)`, invoke));
     }
   }
 
@@ -155,15 +122,18 @@ function buildRouter(config: {
   );
   adapters.push(gateway);
 
-  let priority: RouterConfig["priority"];
-  let enabled: RouterConfig["enabledProviders"];
-  if (config.provider === "auto") {
-    priority = ["ollama", "gemini", "openrouter", "groq", "mistral", "lovable-gateway"];
-    enabled = ["ollama", "gemini", "openrouter", "groq", "mistral", "lovable-gateway"];
-  } else {
-    priority = [config.provider];
-    enabled = [config.provider];
-  }
+  const all: RouterConfig["priority"] = [
+    "ollama",
+    "gemini",
+    "openrouter",
+    "groq",
+    "mistral",
+    "lovable-gateway",
+  ];
+  const priority: RouterConfig["priority"] =
+    config.provider === "auto" ? all : [config.provider];
+  const enabled: RouterConfig["enabledProviders"] =
+    config.provider === "auto" ? all : [config.provider];
 
   return new ProviderRouter(adapters, {
     priority,
@@ -198,9 +168,11 @@ export const Route = createFileRoute("/api/chat")({
           parsed.language && parsed.language !== "en-US"
             ? ` Respond in the user's selected language locale (${parsed.language}) when appropriate.`
             : "";
-        const system = `${SYSTEM_PROMPTS[parsed.mode]}${agentPrefix}${langPrefix}`;
+        const system = `${ANIS_CORE_DIRECTIVE} ${
+          parsed.system?.trim() ? parsed.system.trim() : SYSTEM_PROMPTS[parsed.mode]
+        }${agentPrefix}${langPrefix}`;
 
-        const router = buildRouter({ provider: parsed.provider, model: parsed.model });
+        const router = await buildRouter({ provider: parsed.provider, model: parsed.model });
 
         try {
           const result = await router.chat({

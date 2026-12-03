@@ -351,12 +351,7 @@ export function VideoForgePanel() {
     setAiBusy(true);
     setAiNote("");
     try {
-      const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
-      if (!SUPABASE_CONFIGURED) {
-        setScript(buildLocalScript(topic, style));
-        setAiNote("Cloud not configured — used the curated local hook library instead.");
-        return;
-      }
+      const { brain } = await import("@/lib/supabase");
       const p = aiScriptPrompt(topic, style);
       const r = await brain.chat({
         model: "gemini-2.5-flash",
@@ -393,33 +388,31 @@ export function VideoForgePanel() {
     setCaptionBusy(true);
     setPublishNote("");
     try {
-      const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
-      if (SUPABASE_CONFIGURED) {
-        const r = await brain.chat({
-          model: "gemini-2.5-flash",
-          system:
-            'Reply with STRICT JSON only: {"caption":"under 2200 chars, 1 hook line + 1 CTA line", "hashtags":["#tag", ...10]}',
-          messages: [
-            {
-              role: "user",
-              content: `Video topic: ${script.topic}. Hook used: ${script.hook}. Write an Instagram caption + hashtags.`,
-            },
-          ],
-        });
-        const fence = r.text.match(/\{[\s\S]*\}/);
-        if (fence) {
-          const parsed = JSON.parse(fence[0]) as { caption?: string; hashtags?: string[] };
-          if (parsed.caption) {
-            setPublishPack({
-              caption: String(parsed.caption).slice(0, 2200),
-              hashtags: (parsed.hashtags ?? [])
-                .filter((t) => typeof t === "string" && t.startsWith("#"))
-                .slice(0, 12),
-              platform: "instagram",
-            });
-            setCaptionBusy(false);
-            return;
-          }
+      const { brain } = await import("@/lib/supabase");
+      const r = await brain.chat({
+        model: "gemini-2.5-flash",
+        system:
+          'Reply with STRICT JSON only: {"caption":"under 2200 chars, 1 hook line + 1 CTA line", "hashtags":["#tag", ...10]}',
+        messages: [
+          {
+            role: "user",
+            content: `Video topic: ${script.topic}. Hook used: ${script.hook}. Write an Instagram caption + hashtags.`,
+          },
+        ],
+      });
+      const fence = r.text.match(/\{[\s\S]*\}/);
+      if (fence) {
+        const parsed = JSON.parse(fence[0]) as { caption?: string; hashtags?: string[] };
+        if (parsed.caption) {
+          setPublishPack({
+            caption: String(parsed.caption).slice(0, 2200),
+            hashtags: (parsed.hashtags ?? [])
+              .filter((t) => typeof t === "string" && t.startsWith("#"))
+              .slice(0, 12),
+            platform: "instagram",
+          });
+          setCaptionBusy(false);
+          return;
         }
       }
       setPublishPack(generateCaption(script.topic, script.hook, "instagram"));

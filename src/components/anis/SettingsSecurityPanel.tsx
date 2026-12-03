@@ -131,21 +131,7 @@ export function SettingsSecurityPanel({
     let cancelled = false;
     void (async () => {
       try {
-        const { brain, SUPABASE_CONFIGURED } = await import("@/lib/supabase");
-        if (!SUPABASE_CONFIGURED) {
-          setDiagnostics((prev) =>
-            prev.map((d) =>
-              d.label === "Gemini Brain API"
-                ? {
-                    label: d.label,
-                    ok: false,
-                    note: "Cloud not configured — create .env (VITE_SUPABASE_URL + ANON_KEY), then restart the dev server",
-                  }
-                : d,
-            ),
-          );
-          return;
-        }
+        const { brain } = await import("@/lib/supabase");
         const s = await brain.status();
         if (!cancelled) {
           setDiagnostics((prev) =>
