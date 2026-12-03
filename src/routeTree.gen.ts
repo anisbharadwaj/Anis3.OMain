@@ -17,6 +17,7 @@ import { Route as ApiChatRouteImport } from './routes/api/chat'
 import { Route as ApiDoctorRouteImport } from './routes/api/doctor'
 import { Route as ApiKeysRouteImport } from './routes/api/keys'
 import { Route as ApiOllamaRouteImport } from './routes/api/ollama'
+import { Route as ApiVaultRouteImport } from './routes/api/vault'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -58,6 +59,11 @@ const ApiOllamaRoute = ApiOllamaRouteImport.update({
   path: '/api/ollama',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiVaultRoute = ApiVaultRouteImport.update({
+  id: '/api/vault',
+  path: '/api/vault',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -68,6 +74,7 @@ export interface FileRoutesByFullPath {
   '/api/doctor': typeof ApiDoctorRoute
   '/api/keys': typeof ApiKeysRoute
   '/api/ollama': typeof ApiOllamaRoute
+  '/api/vault': typeof ApiVaultRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -78,6 +85,7 @@ export interface FileRoutesByTo {
   '/api/doctor': typeof ApiDoctorRoute
   '/api/keys': typeof ApiKeysRoute
   '/api/ollama': typeof ApiOllamaRoute
+  '/api/vault': typeof ApiVaultRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -89,6 +97,7 @@ export interface FileRoutesById {
   '/api/doctor': typeof ApiDoctorRoute
   '/api/keys': typeof ApiKeysRoute
   '/api/ollama': typeof ApiOllamaRoute
+  '/api/vault': typeof ApiVaultRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -101,6 +110,7 @@ export interface FileRouteTypes {
     | '/api/doctor'
     | '/api/keys'
     | '/api/ollama'
+    | '/api/vault'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -111,6 +121,7 @@ export interface FileRouteTypes {
     | '/api/doctor'
     | '/api/keys'
     | '/api/ollama'
+    | '/api/vault'
   id:
     | '__root__'
     | '/'
@@ -121,6 +132,7 @@ export interface FileRouteTypes {
     | '/api/doctor'
     | '/api/keys'
     | '/api/ollama'
+    | '/api/vault'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -132,6 +144,7 @@ export interface RootRouteChildren {
   ApiDoctorRoute: typeof ApiDoctorRoute
   ApiKeysRoute: typeof ApiKeysRoute
   ApiOllamaRoute: typeof ApiOllamaRoute
+  ApiVaultRoute: typeof ApiVaultRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -192,6 +205,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiOllamaRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/vault': {
+      id: '/api/vault'
+      path: '/api/vault'
+      fullPath: '/api/vault'
+      preLoaderRoute: typeof ApiVaultRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -204,6 +224,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDoctorRoute: ApiDoctorRoute,
   ApiKeysRoute: ApiKeysRoute,
   ApiOllamaRoute: ApiOllamaRoute,
+  ApiVaultRoute: ApiVaultRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
